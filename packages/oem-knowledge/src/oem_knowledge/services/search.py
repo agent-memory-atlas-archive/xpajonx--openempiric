@@ -171,6 +171,21 @@ class SearchService:
             )
         return [[float(x) for x in e] for e in self.model.embed(texts)]
 
+    def _embed_batched(
+        self, texts: list[str], deadline: float | None = None
+    ) -> list[list[float]]:
+        """Embed bounded batches, checking the outer indexing deadline."""
+        batch_size = 16
+        embeddings = []
+        for start in range(0, len(texts), batch_size):
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("Indexing budget exceeded")
+            batch = self.embed(texts[start : start + batch_size])
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("Indexing budget exceeded")
+            embeddings.extend(batch)
+        return embeddings
+
     def cosine_similarity(self, a: list[float], b: list[float]) -> float:
         dot = sum(x * y for x, y in zip(a, b))
         norm_a = math.sqrt(sum(x * x for x in a))
@@ -279,11 +294,14 @@ class SearchService:
         progress_callback=None,
         budget_seconds: float | None = None,
         quiet: bool = False,
+        _deadline: float | None = None,
     ) -> dict:
         from oem_knowledge.fs import LockTimeoutError
 
         try:
-            return self._index_all_impl(force, progress_callback, budget_seconds, quiet)
+            return self._index_all_impl(
+                force, progress_callback, budget_seconds, quiet, _deadline
+            )
         except LockTimeoutError as e:
             logger.error("Lock acquisition failure during indexing: %s", e)
             return {
@@ -298,6 +316,7 @@ class SearchService:
         progress_callback=None,
         budget_seconds: float | None = None,
         quiet: bool = False,
+        _deadline: float | None = None,
     ) -> dict:
         with self._index_lock():
             harness = self.engine._resolve_harness()
@@ -351,7 +370,10 @@ class SearchService:
                 "write_time_s": 0.0,
                 "index_time_ms": 0,
             }
-            start_index_time = time.time()
+            start_index_time = time.monotonic()
+            deadline = _deadline
+            if deadline is None and budget_seconds is not None:
+                deadline = start_index_time + budget_seconds
             active_paths = set()
             new_registry = {}
             to_index = []
@@ -383,10 +405,7 @@ class SearchService:
             # 2. Chunk phase
             t_chunk_start = time.time()
             for fp in md_files:
-                if (
-                    budget_seconds is not None
-                    and (time.time() - start_index_time) >= budget_seconds
-                ):
+                if deadline is not None and time.monotonic() >= deadline:
                     stats["status"] = "partial"
                     stats["error"] = "Indexing budget exceeded"
                     return stats
@@ -427,10 +446,7 @@ class SearchService:
                         )
 
                 for idx, (fp, path_str, old_hash, cur_hash) in enumerate(to_index):
-                    if (
-                        budget_seconds is not None
-                        and (time.time() - start_index_time) >= budget_seconds
-                    ):
+                    if deadline is not None and time.monotonic() >= deadline:
                         stats["status"] = "partial"
                         stats["error"] = "Indexing budget exceeded"
                         return stats
@@ -515,10 +531,7 @@ class SearchService:
             )
             embeddings = []
             if chunks_to_upsert and store is not None:
-                if (
-                    budget_seconds is not None
-                    and (time.time() - start_index_time) >= budget_seconds
-                ):
+                if deadline is not None and time.monotonic() >= deadline:
                     stats["status"] = "partial"
                     stats["error"] = "Indexing budget exceeded"
                     return stats
@@ -531,10 +544,14 @@ class SearchService:
                         return stats
                     try:
                         texts = [c["text"] for c in chunks_to_upsert]
-                        embeddings = self.embed(texts)
+                        embeddings = self._embed_batched(texts, deadline)
                         for c, embedding in zip(chunks_to_upsert, embeddings):
                             if embedding is not None:
                                 c["meta"]["embedding_dimension"] = len(embedding)
+                    except TimeoutError as e:
+                        stats["status"] = "partial"
+                        stats["error"] = str(e)
+                        return stats
                     except Exception as e:
                         logger.warning("Batch embedding generation error: %s", e)
                         embeddings = [None] * len(chunks_to_upsert)
@@ -546,10 +563,7 @@ class SearchService:
             t_write_start = time.time()
             write_error = None
             if store is not None:
-                if (
-                    budget_seconds is not None
-                    and (time.time() - start_index_time) >= budget_seconds
-                ):
+                if deadline is not None and time.monotonic() >= deadline:
                     stats["status"] = "partial"
                     stats["error"] = "Indexing budget exceeded"
                     return stats
@@ -610,7 +624,7 @@ class SearchService:
                     logger.error("Failed to write search file registry: %s", e)
                     write_error = e
 
-            total_time = time.time() - start_index_time
+            total_time = time.monotonic() - start_index_time
             stats["index_time_ms"] = int(total_time * 1000)
 
             # Output the print instrumentation
@@ -741,7 +755,10 @@ class SearchService:
         return {"per_concept": results, "total": total}
 
     def index_user_events(
-        self, project: str | None = None, budget_seconds: float | None = None
+        self,
+        project: str | None = None,
+        budget_seconds: float | None = None,
+        _deadline: float | None = None,
     ) -> dict:
         """Index identity-scoped user events from the global user store.
 
@@ -755,7 +772,10 @@ class SearchService:
             user_identity_key,
         )
 
-        start = time.time()
+        start = time.monotonic()
+        deadline = _deadline
+        if deadline is None and budget_seconds is not None:
+            deadline = start + budget_seconds
         stats = {"status": "success", "indexed": 0, "rejected": 0, "reason": None}
         identity = self.engine.resolve_user_identity()
         owner_key = user_identity_key(identity)
@@ -789,7 +809,8 @@ class SearchService:
                 # default-identity seam, while retaining the identity snapshot.
                 loaded_events = self.engine.user_store.load_events()
             loaded_events = [
-                ev for ev in loaded_events
+                ev
+                for ev in loaded_events
                 if isinstance(ev, dict) and ev.get("user_id") == owner_key
             ]
         else:
@@ -833,7 +854,7 @@ class SearchService:
                         events[-1][2][key] = value
             except Exception:
                 rejected += 1
-        if budget_seconds is not None and (time.time() - start) >= budget_seconds:
+        if deadline is not None and time.monotonic() >= deadline:
             stats["status"] = "partial"
             stats["reason"] = "Indexing budget exceeded"
             stats["rejected"] = rejected
@@ -854,6 +875,11 @@ class SearchService:
         if not events:
             try:
                 with self._index_lock():
+                    if deadline is not None and time.monotonic() >= deadline:
+                        stats["status"] = "partial"
+                        stats["reason"] = "Indexing budget exceeded"
+                        stats["rejected"] = rejected
+                        return stats
                     store = self.vector_store
                     delete_current_owner_chunks(store)
             except Exception as e:
@@ -864,13 +890,17 @@ class SearchService:
             return stats
         try:
             if self.resolve_retrieval_mode() == "hybrid":
-                embeddings = self.embed([e[1] for e in events])
+                embeddings = self._embed_batched([e[1] for e in events], deadline)
                 for event, embedding in zip(events, embeddings):
                     if embedding is not None:
                         event[2]["embedding_dimension"] = len(embedding)
             else:
                 embeddings = [None] * len(events)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("Indexing budget exceeded")
             with self._index_lock():
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError("Indexing budget exceeded")
                 store = self.vector_store
                 delete_current_owner_chunks(store)
                 store.upsert_batch(
@@ -880,6 +910,10 @@ class SearchService:
                     ]
                 )
             stats["indexed"] = len(events)
+            stats["rejected"] = rejected
+        except TimeoutError:
+            stats["status"] = "partial"
+            stats["reason"] = "Indexing budget exceeded"
             stats["rejected"] = rejected
         except Exception as e:
             stats["status"] = "partial"

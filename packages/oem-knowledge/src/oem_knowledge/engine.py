@@ -1179,48 +1179,127 @@ class KnowledgeEngine:
     def index_isolated(
         self, project_dir: str | None = None, budget_s: float = 10.0
     ) -> dict:
-        """Run semantic indexing in a spawn-isolated subprocess with a hard wall-clock bound.
+        """Run bounded indexing in a spawn-isolated subprocess.
 
-        The embedding phase is a single non-interruptible call, so the subprocess
-        terminate() is the only hard guarantee; the worker's own budget_seconds
-        checks provide graceful early partials.
+        Embeddings are processed in bounded batches with deadline checks. A single
+        model call remains non-interruptible and is bounded by the outer spawned
+        process terminate/kill path.
         """
         import multiprocessing
 
+        timeout_s = max(0.0, float(budget_s))
+        deadline = time.monotonic() + timeout_s
         ctx = multiprocessing.get_context("spawn")
         queue = ctx.Queue()
-        target_dir = str(project_dir or self.project_path or "")
-        proc = ctx.Process(
-            target=_worker_main, args=(target_dir, float(budget_s), queue)
-        )
-        proc.start()
-        proc.join(float(budget_s))
-        if proc.is_alive():
-            proc.terminate()
-            proc.join(5.0)
-            return {
-                "status": "partial",
-                "error": "Indexing budget exceeded",
-                "scanned": 0,
-                "new": 0,
-                "updated": 0,
-                "unchanged": 0,
-                "failed": 0,
-                "new_chunks": 0,
-                "updated_chunks": 0,
-                "unchanged_chunks": 0,
-                "failed_chunks": 0,
-                "failed_files": 0,
-                "deletes": 0,
-                "timings": {},
-            }
+        started = False
+        proc = None
+
+        def close_queue() -> None:
+            try:
+                queue.cancel_join_thread()
+            except Exception:
+                pass
+            try:
+                queue.close()
+            except Exception:
+                pass
+
+        def is_alive():
+            if proc is None or not started:
+                return False
+            try:
+                return proc.is_alive()
+            except Exception as exc:
+                raise RuntimeError("unable to determine isolated index worker liveness") from exc
+
+        def stop_process():
+            if not is_alive():
+                return
+            cleanup_errors = []
+            try:
+                proc.terminate()
+            except Exception as exc:
+                cleanup_errors.append(exc)
+            try:
+                proc.join(5.0)
+            except Exception as exc:
+                cleanup_errors.append(exc)
+            if is_alive():
+                kill = getattr(proc, "kill", None)
+                if callable(kill):
+                    try:
+                        kill()
+                    except Exception as exc:
+                        cleanup_errors.append(exc)
+                    try:
+                        proc.join()
+                    except Exception as exc:
+                        cleanup_errors.append(exc)
+            alive = is_alive()
+            if alive:
+                raise RuntimeError("isolated index worker did not terminate")
+            if cleanup_errors:
+                logging.getLogger(__name__).warning(
+                    "isolated index worker cleanup raised after termination: %s",
+                    cleanup_errors[-1],
+                )
+
+        timeout_result = {
+            "status": "partial",
+            "error": "Indexing budget exceeded",
+            "scanned": 0,
+            "new": 0,
+            "updated": 0,
+            "unchanged": 0,
+            "failed": 0,
+            "new_chunks": 0,
+            "updated_chunks": 0,
+            "unchanged_chunks": 0,
+            "failed_chunks": 0,
+            "failed_files": 0,
+            "deletes": 0,
+            "timings": {},
+        }
         try:
-            result = queue.get(timeout=5.0)
-        except Exception:
-            result = {"status": "error", "error": "isolated index produced no result"}
-        if result.get("status") == "error":
-            result["status"] = "partial"
-        return result
+            target_dir = str(project_dir or self.project_path or "")
+            proc = ctx.Process(
+                target=_worker_main, args=(target_dir, timeout_s, queue, deadline)
+            )
+            proc.start()
+            started = True
+            remaining = max(0.0, deadline - time.monotonic())
+            try:
+                if remaining > 0.0:
+                    result = queue.get(timeout=remaining)
+                else:
+                    get_nowait = getattr(queue, "get_nowait", None)
+                    if callable(get_nowait):
+                        result = get_nowait()
+                    else:
+                        result = queue.get(timeout=0.0)
+            except Exception:
+                result = {
+                    "status": "error",
+                    "error": "isolated index produced no result",
+                }
+            proc.join(max(0.0, deadline - time.monotonic()))
+            if is_alive():
+                stop_process()
+                return timeout_result
+            if not isinstance(result, dict):
+                result = {
+                    "status": "error",
+                    "error": f"unexpected result type: {type(result).__name__}",
+                }
+            if result.get("status") == "error":
+                result["status"] = "partial"
+            return result
+        finally:
+            try:
+                if is_alive():
+                    stop_process()
+            finally:
+                close_queue()
 
     @staticmethod
     def _build_session_phase_timings(timer: PhaseTimer) -> dict[str, float]:
@@ -1346,13 +1425,13 @@ class KnowledgeEngine:
                     from oem_knowledge.runtime.session import SessionState
 
                     active_session = SessionState.load(
-                        self._resolve_harness(project)
-                        / "state"
-                        / "active_session.json"
+                        self._resolve_harness(project) / "state" / "active_session.json"
                     )
-                    if active_session is not None and isinstance(
-                        active_session.session_id, str
-                    ) and active_session.session_id.strip():
+                    if (
+                        active_session is not None
+                        and isinstance(active_session.session_id, str)
+                        and active_session.session_id.strip()
+                    ):
                         session_id = active_session.session_id
                         if session_started_at is None:
                             session_started_at = active_session.started_at

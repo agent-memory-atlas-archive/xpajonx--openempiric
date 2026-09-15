@@ -170,7 +170,7 @@ Write for a future collaborator (or a future version of yourself) who needs to u
 Session finalization (`session_end` / `oem session end`) is built around three guarantees: it never downloads an embedding model, it never hangs, and it never loses knowledge.
 
 - **No embedding-model downloads.** Finalization never downloads an embedding model. Only an explicit `oem warmup` does.
-- **Bounded indexing.** Finalization indexing runs spawn-isolated in a subprocess with a hard wall-clock budget (default 10 seconds). Exceeding the budget yields a `partial` result with error `"Indexing budget exceeded"`; run `oem index --project <dir>` to rebuild the derived search index.
+- **Bounded indexing.** Finalization indexing runs spawn-isolated in a subprocess with one shared deadline (default 10 seconds) covering startup, learned and user-event indexing, and result handoff. Exceeding the deadline yields a `partial` result with error `"Indexing budget exceeded"`; cleanup may extend beyond it. Run `oem index --project <dir>` to rebuild the derived search index. This bounds the indexing process, not direct or source hard-timeout claims.
 - **Events are persisted first.** Events and memory are always written before indexing begins, so a partial index never loses knowledge — it only leaves the derived search index stale until rebuilt.
 - **Broken cache fails fast.** A corrupt or unavailable embedding cache makes indexing fail fast as `partial` — it never hangs and never triggers a download. Run `oem warmup` to restore the cache.
 

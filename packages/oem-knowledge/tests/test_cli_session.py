@@ -66,6 +66,44 @@ def test_cli_session_end_no_index_skips_search_index(temp_project):
         assert mock_commit.call_args[1]["update_index"] is False
 
 
+@pytest.mark.parametrize("verbose", [False, True])
+def test_cli_session_end_indexing_partial_uses_indexing_failed_step(
+    temp_project, capsys, verbose
+):
+    parser = _setup_parser()
+    cli_args = [
+        "session-end",
+        "--project",
+        str(temp_project),
+        "--chat",
+        "decision: indexing timed out",
+    ]
+    if verbose:
+        cli_args.append("--verbose")
+    args = parser.parse_args(cli_args)
+    result = {
+        "status": "partial",
+        "failed_step": "indexing",
+        "phase_timings": {"total": 1.25},
+        "report_path": None,
+        "materialized_log": [],
+        "explainability": {},
+    }
+
+    with patch.object(KnowledgeEngine, "session_commit", return_value=result):
+        run_session_command(args)
+
+    output = capsys.readouterr().out
+    if verbose:
+        assert (
+            "partial success: canonical memory saved; search index needs rebuild"
+            in output
+        )
+    else:
+        assert "Search indexing skipped after budget." in output
+        assert f"Run `oem index --project {temp_project}`." in output
+
+
 def test_cli_session_end_negative_index_budget_rejected(temp_project, capsys):
     parser = _setup_parser()
     args = parser.parse_args(

@@ -154,6 +154,28 @@ def test_session_commit_reports_error_if_index_update_fails(temp_project):
         assert "Mock DB error" in res["message"]
 
 
+def test_batched_embedding_honors_absolute_deadline(temp_project):
+    engine = KnowledgeEngine(temp_project)
+    calls = []
+
+    def fake_embed(texts):
+        calls.append(texts)
+        return [[0.0] for _ in texts]
+
+    with (
+        patch.object(engine.search, "embed", side_effect=fake_embed),
+        patch(
+            "oem_knowledge.services.search.time.monotonic",
+            side_effect=[0.0, 0.1, 1.0],
+        ),
+    ):
+        with pytest.raises(TimeoutError, match="Indexing budget exceeded"):
+            engine.search._embed_batched(["a"] * 17, deadline=0.5)
+
+    assert len(calls) == 1
+    assert len(calls[0]) == 16
+
+
 def test_failed_files_and_chunks_counted_in_index_stats(temp_project, caplog):
     engine = KnowledgeEngine(temp_project)
 
