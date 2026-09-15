@@ -16,28 +16,37 @@ mount_tools(mcp)
 
 # Register the migrated tools on the test FastMCP instance to support existing tests
 from oem_knowledge.tools import todos
+
 todos.register(mcp)
+
 
 @mcp.tool()
 def knowledge_search(query: str, k: int = 3, project: str = "") -> str:
     from oem_knowledge.engine import KnowledgeEngine
     from oem_knowledge.ui import render_panel
+
     eng = KnowledgeEngine(project or None)
     results = eng.search.search(query, k=k)
     if not results:
-        return render_panel("Search: 0 results", [f"No matches for: '{query}'"], status="search")
+        return render_panel(
+            "Search: 0 results", [f"No matches for: '{query}'"], status="search"
+        )
     lines = [f'Query: "{query}"', f"Results: {len(results)}", ""]
     for idx, r in enumerate(results):
         meta = r["metadata"]
-        lines.append(f"{idx + 1}. [{meta.get('rel_path', 'unknown')}] (score: {r['score']:.4f})")
+        lines.append(
+            f"{idx + 1}. [{meta.get('rel_path', 'unknown')}] (score: {r['score']:.4f})"
+        )
         lines.append(f"   {r['document'][:150].replace(chr(10), ' ')}...")
         lines.append("")
     return render_panel("Knowledge Search Results", lines, status="search")
+
 
 @mcp.tool()
 def knowledge_session_start(project: str = "") -> str:
     from oem_knowledge.engine import KnowledgeEngine
     from oem_knowledge.ui import render_panel
+
     eng = KnowledgeEngine(project or None)
     res = eng.restore_session_state(project or None)
     lines = ["Active Goals:"]
@@ -137,6 +146,7 @@ class TestCriteria:
     def test_c5_todo_tools(self, tmp_proj):
         """C5: Todo tools return without error."""
         import json
+
         _call("knowledge_init", {"project": tmp_proj})
 
         # oem_todo_write
@@ -241,7 +251,7 @@ class TestCriteria:
         metrics_dir = Path(tmp_proj) / OEM_DIR / "state"
         metrics_dir.mkdir(parents=True, exist_ok=True)
         metrics_file = metrics_dir / "metrics.json"
-        
+
         test_metrics = {
             "retrieval": {
                 "search_count": 5,
@@ -252,7 +262,7 @@ class TestCriteria:
                 "last_search_at": "2026-06-03T12:00:00Z",
                 "cache_hits": 10,
                 "cache_misses": 2,
-                "concepts_retrieved": 12
+                "concepts_retrieved": 12,
             },
             "context": {
                 "context_count": 2,
@@ -260,15 +270,15 @@ class TestCriteria:
                 "context_latency_min": 10.0,
                 "context_latency_max": 20.0,
                 "last_context_latency": 15.0,
-                "last_context_at": "2026-06-03T12:05:00Z"
+                "last_context_at": "2026-06-03T12:05:00Z",
             },
             "knowledge_usage": {
                 "concepts_injected": 3,
                 "concepts_referenced": 1,
                 "concepts_ignored": 0,
                 "agent_decisions_aligned": 1,
-                "last_report_at": "2026-06-03T12:10:00Z"
-            }
+                "last_report_at": "2026-06-03T12:10:00Z",
+            },
         }
         metrics_file.write_text(json.dumps(test_metrics, indent=2))
 
@@ -280,12 +290,14 @@ class TestCriteria:
                 assert e.code == 0 or e.code is None
 
         # Test reset
-        with patch.object(sys, "argv", ["oem", "metrics", "--project", tmp_proj, "--reset"]):
+        with patch.object(
+            sys, "argv", ["oem", "metrics", "--project", tmp_proj, "--reset"]
+        ):
             try:
                 main()
             except SystemExit as e:
                 assert e.code == 0 or e.code is None
-        
+
         # Verify reset structure
         data = json.loads(metrics_file.read_text())
         assert data["retrieval"]["search_count"] == 0
@@ -296,16 +308,22 @@ class TestCriteria:
 
         # Test export
         export_dest = Path(tmp_proj) / "exported_metrics.json"
-        with patch.object(sys, "argv", ["oem", "metrics", "--project", tmp_proj, "--export", str(export_dest)]):
+        with patch.object(
+            sys,
+            "argv",
+            ["oem", "metrics", "--project", tmp_proj, "--export", str(export_dest)],
+        ):
             try:
                 main()
             except SystemExit as e:
                 assert e.code == 0 or e.code is None
-        
+
         assert export_dest.exists()
 
         # Test usage log with no log file
-        with patch.object(sys, "argv", ["oem", "metrics", "--project", tmp_proj, "--usage-log"]):
+        with patch.object(
+            sys, "argv", ["oem", "metrics", "--project", tmp_proj, "--usage-log"]
+        ):
             try:
                 main()
             except SystemExit as e:
@@ -317,15 +335,16 @@ class TestCriteria:
             "timestamp": "2026-06-03T12:10:00Z",
             "concepts_used": ["concept_001"],
             "concepts_ignored": ["concept_002"],
-            "decisions": ["Used concept_001 in tests"]
+            "decisions": ["Used concept_001 in tests"],
         }
         log_file.write_text(json.dumps(log_entry) + "\n", encoding="utf-8")
-        with patch.object(sys, "argv", ["oem", "metrics", "--project", tmp_proj, "--usage-log"]):
+        with patch.object(
+            sys, "argv", ["oem", "metrics", "--project", tmp_proj, "--usage-log"]
+        ):
             try:
                 main()
             except SystemExit as e:
                 assert e.code == 0 or e.code is None
-
 
     def test_truncation_guard(self, tmp_proj):
         """Verify that truncation guard blocks heavily truncated updates."""
@@ -340,7 +359,9 @@ class TestCriteria:
 
         short_content = "Too short."
         with pytest.raises(ValueError, match="Truncation risk detected"):
-            eng.materialization._safe_write_concept_file(file_path, short_content, tmp_proj)
+            eng.materialization._safe_write_concept_file(
+                file_path, short_content, tmp_proj
+            )
 
     def test_path_traversal_protection(self, tmp_proj):
         """Verify that path traversal raises PermissionError."""
@@ -348,7 +369,9 @@ class TestCriteria:
         eng = KnowledgeEngine(tmp_proj)
         traversal_file = Path(tmp_proj) / "outside.md"
         with pytest.raises(PermissionError, match="Path traversal attempted"):
-            eng.materialization._safe_write_concept_file(traversal_file, "Some content", tmp_proj)
+            eng.materialization._safe_write_concept_file(
+                traversal_file, "Some content", tmp_proj
+            )
 
     def test_typed_links_and_reciprocal(self, tmp_proj):
         """Verify that typed links and reciprocal links are correctly parsed and saved."""
@@ -438,16 +461,16 @@ aliases: ["two"]
         with pytest.raises(ValueError, match="Truncation risk detected"):
             sfs.write_text(target, "Short")
 
-
     def test_registration_additivity(self):
         """Assert that registering knowledge_session_end is additive and does not modify other tool registrations."""
         # Get all registered tools on the test FastMCP instance
         import asyncio
+
         tools = [t.name for t in asyncio.run(mcp.list_tools())]
-        
+
         # Verify new tool is registered
         assert "knowledge_session_end" in tools
-        
+
         # Verify existing tools remain registered
         assert "knowledge_search" in tools
         assert "knowledge_explain_concept" in tools
@@ -457,24 +480,27 @@ aliases: ["two"]
     def test_knowledge_session_end(self, tmp_proj):
         """Verify knowledge_session_end works correctly and returns clean markdown."""
         _call("knowledge_init", {"project": tmp_proj})
-        
+
         convo = "decision: Use React for the UI"
         result = _call(
             "knowledge_session_end",
             {
                 "project": tmp_proj,
                 "conversation_text": convo,
-            }
+            },
         )
-        
+
         import json
+
         text = result.content[0].text
         data = json.loads(text)
         message = data.get("message", "")
         # Clean markdown checks (no ANSI colors or ASCII frame decorators)
         assert "Session End / Commit Complete" in message
         assert "Session ended successfully" in message
-        assert "React" not in message  # It writes events but doesn't print raw text details by default
+        assert (
+            "React" not in message
+        )  # It writes events but doesn't print raw text details by default
         assert "\u2502" not in message  # ASCII border characters
         assert "\u2551" not in message
         assert "\x1b" not in message  # ANSI codes
@@ -487,16 +513,16 @@ aliases: ["two"]
     def test_backward_compatibility(self, tmp_proj):
         """Verify knowledge_session_commit is backward compatible and behaves same as session_end."""
         _call("knowledge_init", {"project": tmp_proj})
-        
+
         convo = "decision: Use Tailwind"
         result = _call(
             "knowledge_session_commit",
             {
                 "project": tmp_proj,
                 "conversation_text": convo,
-            }
+            },
         )
-        
+
         text = result.content[0].text
         assert "Session End / Commit Complete" in text
         assert "Session ended successfully" in text
@@ -504,20 +530,20 @@ aliases: ["two"]
     def test_no_config_mutation(self, tmp_proj):
         """Verify calling session_end does not mutate or write opencode.jsonc config file."""
         _call("knowledge_init", {"project": tmp_proj})
-        
+
         opencode_config = Path.home() / ".config" / "opencode" / "opencode.jsonc"
         # Record stats of file if it exists, or verify it is not created
         exists_before = opencode_config.exists()
         mtime_before = opencode_config.stat().st_mtime if exists_before else None
-        
+
         _call(
             "knowledge_session_end",
             {
                 "project": tmp_proj,
                 "conversation_text": "decision: Keep config clean",
-            }
+            },
         )
-        
+
         if exists_before:
             assert opencode_config.stat().st_mtime == mtime_before
         else:
@@ -526,32 +552,32 @@ aliases: ["two"]
     def test_double_end_safety(self, tmp_proj):
         """Verify double end calls do not corrupt state or crash."""
         _call("knowledge_init", {"project": tmp_proj})
-        
+
         # Call once
         res1 = _call(
             "knowledge_session_end",
             {
                 "project": tmp_proj,
                 "conversation_text": "decision: First commit",
-            }
+            },
         )
         assert "Session ended successfully" in res1.content[0].text
-        
+
         # Call twice
         res2 = _call(
             "knowledge_session_end",
             {
                 "project": tmp_proj,
                 "conversation_text": "decision: Second commit",
-            }
+            },
         )
         assert "Session ended successfully" in res2.content[0].text
-
 
     def test_mcp_reflection_git_diff_failure_logging_graceful(self, tmp_proj):
         """Verify that git diff errors are handled gracefully, logging is imported locally, and warning is returned."""
         from unittest.mock import patch
         import subprocess
+
         _call("knowledge_init", {"project": tmp_proj})
 
         def mock_run(*args, **kwargs):
@@ -564,7 +590,7 @@ aliases: ["two"]
                 {
                     "project": tmp_proj,
                     "conversation_text": "decision: First commit",
-                }
+                },
             )
             text_end = res_end.content[0].text
             assert "Session ended successfully" in text_end
@@ -576,7 +602,7 @@ aliases: ["two"]
                 {
                     "project": tmp_proj,
                     "conversation_text": "decision: First commit",
-                }
+                },
             )
             text_reflect = res_reflect.content[0].text
             assert "Git diff extraction failed" in text_reflect

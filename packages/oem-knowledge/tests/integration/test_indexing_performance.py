@@ -6,11 +6,13 @@ from unittest.mock import patch
 import pytest
 from oem_knowledge.engine import KnowledgeEngine
 
+
 @pytest.fixture
 def temp_project(tmp_path):
     eng = KnowledgeEngine(tmp_path)
     eng.init_project(str(tmp_path))
     return eng, tmp_path
+
 
 def test_noop_commit_does_not_reembed_everything(temp_project):
     engine, tmp_path = temp_project
@@ -19,7 +21,8 @@ def test_noop_commit_does_not_reembed_everything(temp_project):
     concepts_dir = tmp_path / ".oem" / "wiki" / "concepts"
     concepts_dir.mkdir(parents=True, exist_ok=True)
     cfile = concepts_dir / "concept_abc.md"
-    cfile.write_text("""---
+    cfile.write_text(
+        """---
 concept_id: concept_abc
 canonical_name: test-incremental
 status: validated
@@ -30,7 +33,9 @@ aliases: []
 ---
 # Test Incremental
 
-Hello world learning text.""", encoding="utf-8")
+Hello world learning text.""",
+        encoding="utf-8",
+    )
 
     # Initial index build (force=True)
     res_init = engine.search.index_all(force=True)
@@ -43,41 +48,53 @@ Hello world learning text.""", encoding="utf-8")
     assert res_noop["updated"] == 0
     assert res_noop["unchanged"] > 0
 
+
 def test_incremental_index_updates_changed_docs_only(temp_project):
     engine, tmp_path = temp_project
 
     # Create two concepts
     concepts_dir = tmp_path / ".oem" / "wiki" / "concepts"
     concepts_dir.mkdir(parents=True, exist_ok=True)
-    
+
     c1 = concepts_dir / "concept_001.md"
-    c1.write_text("---\nconcept_id: concept_001\ncanonical_name: first-concept\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# First\nHello.", encoding="utf-8")
-    
+    c1.write_text(
+        "---\nconcept_id: concept_001\ncanonical_name: first-concept\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# First\nHello.",
+        encoding="utf-8",
+    )
+
     c2 = concepts_dir / "concept_002.md"
-    c2.write_text("---\nconcept_id: concept_002\ncanonical_name: second-concept\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Second\nWorld.", encoding="utf-8")
+    c2.write_text(
+        "---\nconcept_id: concept_002\ncanonical_name: second-concept\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Second\nWorld.",
+        encoding="utf-8",
+    )
 
     # Build initial index
     engine.search.index_all(force=True)
 
     # Modify ONLY concept_002
-    c2.write_text("---\nconcept_id: concept_002\ncanonical_name: second-concept\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Second\nWorld Modified Content.", encoding="utf-8")
+    c2.write_text(
+        "---\nconcept_id: concept_002\ncanonical_name: second-concept\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Second\nWorld Modified Content.",
+        encoding="utf-8",
+    )
 
     # Incremental update
     res = engine.search.index_all(force=False)
-    
+
     # Verify only concept_002 was updated, and concept_001 was unchanged
     assert res["new"] == 0
     assert res["updated"] == 1
     assert res["unchanged"] >= 1
+
 
 def test_search_results_stable_after_incremental_update(temp_project):
     engine, tmp_path = temp_project
 
     concepts_dir = tmp_path / ".oem" / "wiki" / "concepts"
     concepts_dir.mkdir(parents=True, exist_ok=True)
-    
+
     cfile = concepts_dir / "concept_abc.md"
-    cfile.write_text("""---
+    cfile.write_text(
+        """---
 concept_id: concept_abc
 canonical_name: search-stability
 status: validated
@@ -88,11 +105,13 @@ aliases: []
 ---
 # Search Stability
 
-This document has unique keywords like antigravityengine.""", encoding="utf-8")
+This document has unique keywords like antigravityengine.""",
+        encoding="utf-8",
+    )
 
     # Initial index
     engine.search.index_all(force=True)
-    
+
     # Query before update
     results_before = engine.search.search("antigravityengine", k=1)
     assert len(results_before) == 1
@@ -110,14 +129,16 @@ This document has unique keywords like antigravityengine.""", encoding="utf-8")
     assert doc_before == doc_after
     assert results_before[0]["score"] == pytest.approx(results_after[0]["score"])
 
+
 def test_deleted_files_are_pruned_from_index(temp_project):
     engine, tmp_path = temp_project
 
     concepts_dir = tmp_path / ".oem" / "wiki" / "concepts"
     concepts_dir.mkdir(parents=True, exist_ok=True)
-    
+
     cfile = concepts_dir / "concept_to_delete.md"
-    cfile.write_text("""---
+    cfile.write_text(
+        """---
 concept_id: concept_to_delete
 canonical_name: to-delete
 status: validated
@@ -128,11 +149,13 @@ aliases: []
 ---
 # To Delete
 
-This has keywords like deletableitem.""", encoding="utf-8")
+This has keywords like deletableitem.""",
+        encoding="utf-8",
+    )
 
     # Index
     engine.search.index_all(force=True)
-    
+
     # Verify it exists in search
     results_before = engine.search.search("deletableitem", k=1)
     assert len(results_before) == 1
@@ -146,7 +169,9 @@ This has keywords like deletableitem.""", encoding="utf-8")
     # Verify search no longer finds it
     results_after = engine.search.search("deletableitem", k=1)
     # The collection search might fall back or return empty
-    assert len(results_after) == 0 or "deletableitem" not in results_after[0]["document"]
+    assert (
+        len(results_after) == 0 or "deletableitem" not in results_after[0]["document"]
+    )
 
     # Verify it is removed from the file registry JSON
     reg_path = tmp_path / ".oem" / "state" / "file_registry.json"
@@ -160,7 +185,9 @@ def test_retrieval_mode_resolves_to_bm25_by_default(temp_project):
     """Verify that auto retrieval mode resolves to bm25 when the embedding cache is not ready."""
     engine, _ = temp_project
     assert engine.search.get_retrieval_mode() == "auto"
-    with patch("oem_knowledge.engine.KnowledgeEngine.embedding_cache_ready", return_value=False):
+    with patch(
+        "oem_knowledge.engine.KnowledgeEngine.embedding_cache_ready", return_value=False
+    ):
         assert engine.search.resolve_retrieval_mode() == "bm25"
 
 
@@ -170,10 +197,13 @@ def test_incremental_indexing_statistics(temp_project):
 
     concepts_dir = tmp_path / ".oem" / "wiki" / "concepts"
     concepts_dir.mkdir(parents=True, exist_ok=True)
-    
+
     # 1. Create first document
     c1 = concepts_dir / "concept_001.md"
-    c1.write_text("---\nconcept_id: concept_001\ncanonical_name: test-one\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Test One\nHello context.", encoding="utf-8")
+    c1.write_text(
+        "---\nconcept_id: concept_001\ncanonical_name: test-one\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Test One\nHello context.",
+        encoding="utf-8",
+    )
 
     # Index first document
     stats1 = engine.search.index_all(force=True)
@@ -189,7 +219,10 @@ def test_incremental_indexing_statistics(temp_project):
     assert stats2["unchanged_chunks"] == stats1["new_chunks"]
 
     # 3. Update the document
-    c1.write_text("---\nconcept_id: concept_001\ncanonical_name: test-one\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Test One\nHello context modified.", encoding="utf-8")
+    c1.write_text(
+        "---\nconcept_id: concept_001\ncanonical_name: test-one\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Test One\nHello context modified.",
+        encoding="utf-8",
+    )
     stats3 = engine.search.index_all(force=False)
     assert stats3["new_chunks"] == 0
     assert stats3["updated_chunks"] > 0
@@ -201,18 +234,19 @@ def test_one_time_migration_warning(temp_project, capsys):
     engine, tmp_path = temp_project
     concepts_dir = tmp_path / ".oem" / "wiki" / "concepts"
     concepts_dir.mkdir(parents=True, exist_ok=True)
-    
+
     c1 = concepts_dir / "concept_001.md"
-    c1.write_text("---\nconcept_id: concept_001\ncanonical_name: test-one\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Test One\nHello.", encoding="utf-8")
+    c1.write_text(
+        "---\nconcept_id: concept_001\ncanonical_name: test-one\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Test One\nHello.",
+        encoding="utf-8",
+    )
 
     # Initial index
     engine.search.index_all(force=False)
 
     # Manually overwrite the registry to simulate old absolute paths
     reg_path = tmp_path / ".oem" / "state" / "file_registry.json"
-    registry = {
-        str(c1.resolve()): "somehash"
-    }
+    registry = {str(c1.resolve()): "somehash"}
     reg_path.write_text(json.dumps(registry), encoding="utf-8")
 
     # Run index_all again; it should detect absolute path and print migration message
@@ -261,18 +295,25 @@ def test_batch_count_chunks(temp_project):
 def test_index_all_uses_batched_writes(temp_project):
     """Verify indexing uses batch operations exclusively and does not call individual ones."""
     from unittest.mock import MagicMock
+
     engine, tmp_path = temp_project
 
     concepts_dir = tmp_path / ".oem" / "wiki" / "concepts"
     concepts_dir.mkdir(parents=True, exist_ok=True)
     c1 = concepts_dir / "concept_001.md"
-    c1.write_text("---\nconcept_id: concept_001\ncanonical_name: test-one\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Test One\nHello.", encoding="utf-8")
+    c1.write_text(
+        "---\nconcept_id: concept_001\ncanonical_name: test-one\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Test One\nHello.",
+        encoding="utf-8",
+    )
 
     # Warm up / create registry to simulate update path
     engine.search.index_all(force=False)
-    
+
     # Modify file
-    c1.write_text("---\nconcept_id: concept_001\ncanonical_name: test-one\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Test One\nHello modified.", encoding="utf-8")
+    c1.write_text(
+        "---\nconcept_id: concept_001\ncanonical_name: test-one\nstatus: validated\nconfidence: 3\nevidence_count: 1\nsession_count: 1\naliases: []\n---\n# Test One\nHello modified.",
+        encoding="utf-8",
+    )
 
     # Mock the vector store methods
     store = engine.search.vector_store
@@ -282,7 +323,9 @@ def test_index_all_uses_batched_writes(temp_project):
 
     store.upsert_batch = MagicMock()
     store.delete_by_sources = MagicMock()
-    store.count_chunks_by_source_batch = MagicMock(return_value={".oem/wiki/concepts/concept_001.md": 1})
+    store.count_chunks_by_source_batch = MagicMock(
+        return_value={".oem/wiki/concepts/concept_001.md": 1}
+    )
 
     # Run indexing
     engine.search.index_all(force=False)
@@ -296,5 +339,3 @@ def test_index_all_uses_batched_writes(temp_project):
     store.count_chunks_by_source_batch.assert_called_once()
     store.delete_by_sources.assert_called_once()
     store.upsert_batch.assert_called_once()
-
-

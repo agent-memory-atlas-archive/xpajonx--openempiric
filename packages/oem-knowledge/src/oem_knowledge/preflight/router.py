@@ -12,11 +12,24 @@ from ..markdown.frontmatter import parse_frontmatter
 from .audit import write_audit_event
 from .budget import ContextBudget, render_context
 from .models import ConceptMetadata, MemoryMetadata, PreflightResult, SkillMetadata
-from .scoring import REQUIRED_THRESHOLD, SUGGEST_THRESHOLD, SOURCE_HINT_WEIGHT, make_match, score_concept, score_memory, score_skill, MEMORY_TYPE_WEIGHTS
+from .scoring import (
+    REQUIRED_THRESHOLD,
+    SUGGEST_THRESHOLD,
+    SOURCE_HINT_WEIGHT,
+    make_match,
+    score_concept,
+    score_memory,
+    score_skill,
+    MEMORY_TYPE_WEIGHTS,
+)
 from oem_knowledge.memory_ranking import rank_search_results
 from .triggers import contains_phrase, normalize_text, tokenize, unique_tokens
 from ..project_layout import ProjectLayout
-from ..project import ProjectMismatchError, ProjectUnresolvedError, resolve_active_project
+from ..project import (
+    ProjectMismatchError,
+    ProjectUnresolvedError,
+    resolve_active_project,
+)
 from ..runtime.active_work import (
     is_continuation_prompt,
     resolve_active_work,
@@ -31,7 +44,14 @@ OPERATION = "run_preflight"
 MEMORY_ROW_LIMIT = 200
 PARAGRAPH_CHAR_LIMIT = 220
 WEAK_TOPIC_ONLY_MEMORY_THRESHOLD = 1.5
-_STRONG_TYPES = {"decision", "failure", "outcome", "technical_handoff", "workaround", "debug_note"}
+_STRONG_TYPES = {
+    "decision",
+    "failure",
+    "outcome",
+    "technical_handoff",
+    "workaround",
+    "debug_note",
+}
 _PRESERVE_BOOSTS = {
     "exact_path_match",
     "exact_filename_match",
@@ -111,7 +131,9 @@ def _first_paragraph(body: str) -> str | None:
     return paragraph[:PARAGRAPH_CHAR_LIMIT].strip()
 
 
-def _parse_skill_file(path: Path, default_status: str, warnings: list[str]) -> SkillMetadata | None:
+def _parse_skill_file(
+    path: Path, default_status: str, warnings: list[str]
+) -> SkillMetadata | None:
     try:
         text = path.read_text(encoding="utf-8")
     except Exception as exc:
@@ -123,16 +145,24 @@ def _parse_skill_file(path: Path, default_status: str, warnings: list[str]) -> S
         warnings.append(f"{path}: {parse_warning}")
 
     sections = _parse_markdown_sections(body)
-    title = str(metadata.get("title") or _extract_title(body, path.stem.replace("-", " ").title())).strip()
+    title = str(
+        metadata.get("title")
+        or _extract_title(body, path.stem.replace("-", " ").title())
+    ).strip()
     if not title:
         warnings.append(f"{path}: missing skill title")
         return None
 
-    status = str(metadata.get("status") or sections.get("status") or default_status).strip() or default_status
+    status = (
+        str(metadata.get("status") or sections.get("status") or default_status).strip()
+        or default_status
+    )
     triggers = _ensure_tuple(metadata.get("triggers"))
     if not triggers:
         trigger_section = sections.get("trigger") or sections.get("triggers")
-        triggers = _ensure_tuple(trigger_section.splitlines() if trigger_section else ())
+        triggers = _ensure_tuple(
+            trigger_section.splitlines() if trigger_section else ()
+        )
 
     tags = _ensure_tuple(metadata.get("tags"))
     aliases = _ensure_tuple(metadata.get("aliases"))
@@ -158,10 +188,14 @@ def _parse_skill_file(path: Path, default_status: str, warnings: list[str]) -> S
     )
 
 
-def _load_skills(layout: ProjectLayout, include_candidates: bool, warnings: list[str]) -> list[SkillMetadata]:
+def _load_skills(
+    layout: ProjectLayout, include_candidates: bool, warnings: list[str]
+) -> list[SkillMetadata]:
     skills: list[SkillMetadata] = []
 
-    for path in sorted(layout.skills_dir.glob("*.md")) if layout.skills_dir.exists() else []:
+    for path in (
+        sorted(layout.skills_dir.glob("*.md")) if layout.skills_dir.exists() else []
+    ):
         skill = _parse_skill_file(path, "approved", warnings)
         if skill is not None:
             skills.append(skill)
@@ -175,7 +209,9 @@ def _load_skills(layout: ProjectLayout, include_candidates: bool, warnings: list
     return skills
 
 
-def _load_concept_frontmatter(path: Path, warnings: list[str]) -> tuple[dict[str, Any], str]:
+def _load_concept_frontmatter(
+    path: Path, warnings: list[str]
+) -> tuple[dict[str, Any], str]:
     try:
         text = path.read_text(encoding="utf-8")
     except Exception as exc:
@@ -212,7 +248,9 @@ def _load_concepts(layout: ProjectLayout, warnings: list[str]) -> list[ConceptMe
             source_path=None,
             tags=_ensure_tuple(payload.get("tags")),
             aliases=_ensure_tuple(payload.get("aliases")),
-            summary=str(payload.get("description") or payload.get("summary") or "").strip(),
+            summary=str(
+                payload.get("description") or payload.get("summary") or ""
+            ).strip(),
         )
 
     if layout.concepts_dir.exists():
@@ -222,17 +260,30 @@ def _load_concepts(layout: ProjectLayout, warnings: list[str]) -> list[ConceptMe
             title = str(
                 metadata.get("title")
                 or metadata.get("canonical_name")
-                or concepts_by_id.get(concept_id, ConceptMetadata(None, path.stem, "validated", None)).title
+                or concepts_by_id.get(
+                    concept_id, ConceptMetadata(None, path.stem, "validated", None)
+                ).title
             ).strip()
-            summary = str(metadata.get("description") or metadata.get("summary") or _first_paragraph(body) or "").strip()
+            summary = str(
+                metadata.get("description")
+                or metadata.get("summary")
+                or _first_paragraph(body)
+                or ""
+            ).strip()
             merged = concepts_by_id.get(concept_id)
             concepts_by_id[concept_id] = ConceptMetadata(
                 id=concept_id,
                 title=title,
-                status=str(metadata.get("status") or (merged.status if merged else "validated")).casefold(),
+                status=str(
+                    metadata.get("status") or (merged.status if merged else "validated")
+                ).casefold(),
                 source_path=str(path),
-                tags=_ensure_tuple(metadata.get("tags") or (merged.tags if merged else ())),
-                aliases=_ensure_tuple(metadata.get("aliases") or (merged.aliases if merged else ())),
+                tags=_ensure_tuple(
+                    metadata.get("tags") or (merged.tags if merged else ())
+                ),
+                aliases=_ensure_tuple(
+                    metadata.get("aliases") or (merged.aliases if merged else ())
+                ),
                 summary=summary or (merged.summary if merged else ""),
             )
 
@@ -246,15 +297,23 @@ def _load_concepts(layout: ProjectLayout, warnings: list[str]) -> list[ConceptMe
 _TASK_PATH_RE = re.compile(
     r"\b(?:\.\/|~\/)?[a-zA-Z0-9_\-\.\/]+\.(?:md|json|py|ts|js|yaml|yml|toml|txt)\b"
 )
-_TASK_IDENTIFIER_RE = re.compile(r"\b([A-Z][a-z]+_[A-Z][a-z]+(?:_[a-zA-Z0-9]+)*|[a-z]+(?:_[a-z]+)+)\b")
-_GENERIC_CONTINUATION_TRIGGERS = frozenset({
-    "current project", "this project", "the current project",
-    "what should i work on", "what is the current",
-})
+_TASK_IDENTIFIER_RE = re.compile(
+    r"\b([A-Z][a-z]+_[A-Z][a-z]+(?:_[a-zA-Z0-9]+)*|[a-z]+(?:_[a-z]+)+)\b"
+)
+_GENERIC_CONTINUATION_TRIGGERS = frozenset(
+    {
+        "current project",
+        "this project",
+        "the current project",
+        "what should i work on",
+        "what is the current",
+    }
+)
 
 
 def _extract_task_targets(task: str) -> dict:
     from oem_knowledge.memory_ranking import extract_query_targets
+
     targets = extract_query_targets(task)
     task_lower = task.lower().strip()
     return {
@@ -269,12 +328,13 @@ def _extract_task_targets(task: str) -> dict:
     }
 
 
-
 # ---------------------------------------------------------------------------
 # Memory relevance classification
 # ---------------------------------------------------------------------------
 
-_DECISION_TYPES = frozenset({"decision", "failure", "technical_handoff", "workaround", "debug_note"})
+_DECISION_TYPES = frozenset(
+    {"decision", "failure", "technical_handoff", "workaround", "debug_note"}
+)
 _OPEN_PROJECT_SIGNALS = (
     "is the open project",
     "open project",
@@ -283,9 +343,17 @@ _OPEN_PROJECT_SIGNALS = (
 )
 
 _TECHNICAL_INTENT_SIGNALS = (
-    "timeout", "error", "bug", "workaround", "adapter",
-    "source_ids", "chat.ask", "get_notebook",
-    "debug", "fix", "regression",
+    "timeout",
+    "error",
+    "bug",
+    "workaround",
+    "adapter",
+    "source_ids",
+    "chat.ask",
+    "get_notebook",
+    "debug",
+    "fix",
+    "regression",
 )
 
 
@@ -293,7 +361,12 @@ def _detect_memory_chunk_type(memory) -> str:
     """Return the classified chunk type (decision/failure/outcome/observation)."""
     from .scoring import _detect_memory_type  # defer import
 
-    return _detect_memory_type(memory.title, memory.snippet)
+    explicit = getattr(memory, "memory_type", None)
+    return (
+        explicit.strip().casefold()
+        if isinstance(explicit, str) and explicit.strip()
+        else _detect_memory_type(memory.title, memory.snippet)
+    )
 
 
 def _classify_memory_relevance(
@@ -403,18 +476,30 @@ def _evaluate_matched_memory_relevance(
 
 def _is_query_active_work_aligned(document: str, task_targets: dict) -> bool:
     from oem_knowledge.memory_ranking import ACTIVE_WORK_PATTERNS
+
     if not ACTIVE_WORK_PATTERNS.search(document):
         return False
-    has_query_paths_or_files = bool(task_targets.get("paths") or task_targets.get("files"))
+    has_query_paths_or_files = bool(
+        task_targets.get("paths") or task_targets.get("files")
+    )
     query_text = task_targets.get("query_text", "")
-    has_continuation_intent = any(p in query_text.lower() for p in ("continue", "working on", "current project", "active task", "open project"))
+    has_continuation_intent = any(
+        p in query_text.lower()
+        for p in (
+            "continue",
+            "working on",
+            "current project",
+            "active task",
+            "open project",
+        )
+    )
     return bool(has_query_paths_or_files or has_continuation_intent)
 
 
 def _is_topic_only_memory_match(rm: dict, task_targets: dict) -> bool:
     """
     Evaluates whether a memory match is a weak, low-confidence topic-only match.
-    
+
     A match is rejected as weak topic-only if:
     1. Its adjusted score (excluding non-query-aligned active-work/workflow boosts)
        is <= WEAK_TOPIC_ONLY_MEMORY_THRESHOLD (1.5).
@@ -456,38 +541,46 @@ def _is_topic_only_memory_match(rm: dict, task_targets: dict) -> bool:
                 return False
 
     has_path_file = (
-        "exact_path_match" in boosts or
-        "exact_filename_match" in boosts or
-        any("exact path match" in r or "exact filename match" in r for r in reasons)
+        "exact_path_match" in boosts
+        or "exact_filename_match" in boosts
+        or any("exact path match" in r or "exact filename match" in r for r in reasons)
     )
     if has_path_file:
         return False
 
-    has_phrase = (
-        "exact_phrase" in boosts or
-        any("exact phrase match" in r for r in reasons)
+    has_phrase = "exact_phrase" in boosts or any(
+        "exact phrase match" in r for r in reasons
     )
     if has_phrase:
         return False
 
     has_workflow = is_rule_aligned and (
-        "workflow_rule" in boosts or
-        "rule_phrase" in boosts or
-        any("workflow rule" in r for r in reasons)
+        "workflow_rule" in boosts
+        or "rule_phrase" in boosts
+        or any("workflow rule" in r for r in reasons)
     )
     if has_workflow:
         return False
 
     has_technical = (
-        "identifier_match" in boosts or
-        "identifier_cooccurrence" in boosts or
-        "identifier_with_term" in boosts or
-        "technical_handoff" in boosts or
-        "workaround" in boosts or
-        "debug_note" in boosts or
-        "session_handoff_technical" in boosts or
-        any(
-            any(w in r for w in ("identifier/stem match", "identifier co-occurrence", "workaround memory", "debug note memory", "technical handoff memory"))
+        "identifier_match" in boosts
+        or "identifier_cooccurrence" in boosts
+        or "identifier_with_term" in boosts
+        or "technical_handoff" in boosts
+        or "workaround" in boosts
+        or "debug_note" in boosts
+        or "session_handoff_technical" in boosts
+        or any(
+            any(
+                w in r
+                for w in (
+                    "identifier/stem match",
+                    "identifier co-occurrence",
+                    "workaround memory",
+                    "debug note memory",
+                    "technical handoff memory",
+                )
+            )
             for r in reasons
         )
     )
@@ -503,9 +596,8 @@ def _is_topic_only_memory_match(rm: dict, task_targets: dict) -> bool:
     if is_aw_aligned:
         return False
 
-    has_topic_evidence = (
-        "topic_match" in boosts or
-        any("topic match" in r or "topic_match" in r for r in reasons)
+    has_topic_evidence = "topic_match" in boosts or any(
+        "topic match" in r or "topic_match" in r for r in reasons
     )
     if not has_topic_evidence:
         return False
@@ -523,71 +615,76 @@ def is_weak_memory_match(rm: dict, task_targets: dict) -> tuple[bool, str]:
         return True, "weak_topic_only"
 
     boosts = rm.get("ranking_boosts", {})
-    
+
     # If the candidate has no query-specific overlap at all, it is weak/irrelevant!
     query_specific_boosts = {
         "exact_path_match",
         "exact_filename_match",
         "exact_phrase",
         "identifier_cooccurrence",
-        "topic_match"
+        "topic_match",
     }
     if not any(b in boosts for b in query_specific_boosts):
         return True, "no_overlap"
-        
+
     if mem_type in _STRONG_TYPES:
         return False, ""
 
     if any(b in boosts for b in _PRESERVE_BOOSTS):
         return False, ""
-        
+
     has_semantic = bool(task_targets.get("semantic_terms"))
     has_files = bool(task_targets.get("files"))
     has_paths = bool(task_targets.get("paths"))
     has_identifiers = bool(task_targets.get("identifiers"))
     has_generic = bool(task_targets.get("generic_terms"))
-    
-    if not has_semantic and not has_files and not has_paths and not has_identifiers and not has_generic:
+
+    if (
+        not has_semantic
+        and not has_files
+        and not has_paths
+        and not has_identifiers
+        and not has_generic
+    ):
         return True, "stopword_only"
-        
+
     if not has_semantic and not has_files and not has_paths and not has_identifiers:
         return True, "generic_only"
-        
+
     non_topic_boosts = [b for b in boosts if b != "topic_match"]
     if not non_topic_boosts:
         topic_boost = boosts.get("topic_match", 0.0)
         # If topic match has more than 1 term matched (> 0.5 boost), it is not weak!
         if topic_boost <= 0.5:
             return True, "single_weak_topic"
-            
+
     return False, ""
 
 
 def is_only_weak_memory_matches(matched_memory: list, task_targets: dict) -> bool:
     if not matched_memory:
         return True
-        
+
     has_semantic = bool(task_targets.get("semantic_terms"))
     has_files = bool(task_targets.get("files"))
     has_paths = bool(task_targets.get("paths"))
     has_identifiers = bool(task_targets.get("identifiers"))
-    
+
     if not has_semantic and not has_files and not has_paths and not has_identifiers:
         return True
-        
+
     for mem in matched_memory:
         meta = mem.metadata or {}
         mem_type = meta.get("memory_type")
         boosts = meta.get("ranking_boosts", {})
         if mem_type in _STRONG_TYPES or any(b in boosts for b in _PRESERVE_BOOSTS):
             return False
-            
+
         topic_boost = boosts.get("topic_match", 0.0)
         if topic_boost > 0.5:
             return False
-            
-    return True
 
+    return True
 
 
 def is_generic_continuation(task: str) -> bool:
@@ -604,7 +701,9 @@ def is_generic_continuation(task: str) -> bool:
     return False
 
 
-def _extract_memory_title(document: str, metadata: dict[str, Any], fallback: str) -> str:
+def _extract_memory_title(
+    document: str, metadata: dict[str, Any], fallback: str
+) -> str:
     title = metadata.get("title")
     if isinstance(title, str) and title.strip():
         return title.strip()
@@ -616,7 +715,9 @@ def _extract_memory_title(document: str, metadata: dict[str, Any], fallback: str
     return fallback
 
 
-def _load_memory_matches(task: str, layout: ProjectLayout, warnings: list[str], retriever=None) -> list[MemoryMetadata]:
+def _load_memory_matches(
+    task: str, layout: ProjectLayout, warnings: list[str], retriever=None
+) -> list[MemoryMetadata]:
     if retriever is not None:
         try:
             results = retriever(task, MEMORY_ROW_LIMIT) or []
@@ -625,17 +726,53 @@ def _load_memory_matches(task: str, layout: ProjectLayout, warnings: list[str], 
             return []
         items = []
         for r in results:
+            if not isinstance(r, dict):
+                continue
             meta = r.get("metadata") or {}
+            if not isinstance(meta, dict):
+                meta = {}
             document = r.get("document", "") or ""
             title = _extract_memory_title(document, meta, r.get("id", ""))
-            snippet = document.split("\n\n", 1)[-1][:PARAGRAPH_CHAR_LIMIT].strip() if document else None
-            source_path = str(meta.get("source_path") or meta.get("source") or "").strip() or None
-            items.append(MemoryMetadata(
-                id=r.get("id"),
-                title=title,
-                source_path=source_path,
-                snippet=snippet,
-            ))
+            snippet = (
+                document.split("\n\n", 1)[-1][:PARAGRAPH_CHAR_LIMIT].strip()
+                if document
+                else None
+            )
+            source_path = (
+                str(
+                    r.get("source_path")
+                    or meta.get("source_path")
+                    or meta.get("source")
+                    or ""
+                ).strip()
+                or None
+            )
+            items.append(
+                MemoryMetadata(
+                    id=r.get("id"),
+                    title=title,
+                    source_path=source_path,
+                    snippet=snippet,
+                    memory_type=(
+                        r["memory_type"]
+                        if r.get("memory_type") is not None
+                        else meta.get("memory_type")
+                    ),
+                    scope=r["scope"]
+                    if r.get("scope") is not None
+                    else meta.get("scope"),
+                    timestamp=(
+                        r["timestamp"]
+                        if r.get("timestamp") is not None
+                        else meta.get("timestamp")
+                    ),
+                    event_id=(
+                        r["event_id"]
+                        if r.get("event_id") is not None
+                        else meta.get("event_id")
+                    ),
+                )
+            )
         return items
     db_path = layout.vector_db_path / "vectors.db"
     if not db_path.exists():
@@ -676,13 +813,23 @@ def _load_memory_matches(task: str, layout: ProjectLayout, warnings: list[str], 
         except Exception:
             metadata = {}
         title = _extract_memory_title(row["document"], metadata, row["id"])
-        snippet = row["document"].split("\n\n", 1)[-1][:PARAGRAPH_CHAR_LIMIT].strip() if row["document"] else None
+        snippet = (
+            row["document"].split("\n\n", 1)[-1][:PARAGRAPH_CHAR_LIMIT].strip()
+            if row["document"]
+            else None
+        )
         items.append(
             MemoryMetadata(
                 id=row["id"],
                 title=title,
-                source_path=str(metadata.get("source")) if metadata.get("source") else None,
+                source_path=str(metadata.get("source_path") or metadata.get("source"))
+                if (metadata.get("source_path") or metadata.get("source"))
+                else None,
                 snippet=snippet,
+                memory_type=metadata.get("memory_type"),
+                scope=metadata.get("scope"),
+                timestamp=metadata.get("timestamp"),
+                event_id=metadata.get("event_id"),
             )
         )
     return items
@@ -694,7 +841,9 @@ def _build_source_suggestions(
     matched_skills: list,
     matched_concepts: list,
 ) -> list:
-    source_available = layout.source_manifest_path.exists() or layout.source_index_db_path.exists()
+    source_available = (
+        layout.source_manifest_path.exists() or layout.source_index_db_path.exists()
+    )
     if not source_available:
         return []
 
@@ -713,7 +862,11 @@ def _build_source_suggestions(
                 title=title,
                 score=SOURCE_HINT_WEIGHT,
                 reason=f"source corpus available; follow up on {match.title}",
-                source_path=str(layout.source_index_db_path if layout.source_index_db_path.exists() else layout.source_manifest_path),
+                source_path=str(
+                    layout.source_index_db_path
+                    if layout.source_index_db_path.exists()
+                    else layout.source_manifest_path
+                ),
                 snippet=None,
             )
         )
@@ -727,7 +880,11 @@ def _build_source_suggestions(
                 title=f"Search source corpus for {task_hint}",
                 score=SOURCE_HINT_WEIGHT,
                 reason="source corpus available",
-                source_path=str(layout.source_index_db_path if layout.source_index_db_path.exists() else layout.source_manifest_path),
+                source_path=str(
+                    layout.source_index_db_path
+                    if layout.source_index_db_path.exists()
+                    else layout.source_manifest_path
+                ),
                 snippet=None,
             )
         )
@@ -747,15 +904,21 @@ def _sort_matches(matches: list) -> list:
     )
 
 
-def _resolve_project(project: str | None, session_id: str) -> tuple[Path, ProjectLayout]:
-    project_root = resolve_active_project(project_arg=project or "", session_id=session_id)
+def _resolve_project(
+    project: str | None, session_id: str
+) -> tuple[Path, ProjectLayout]:
+    project_root = resolve_active_project(
+        project_arg=project or "", session_id=session_id
+    )
     memory_root = project_root / ".oem"
     if not memory_root.is_dir():
         raise FileNotFoundError(str(memory_root))
     return project_root, ProjectLayout(memory_root)
 
 
-def _blocked_result(task: str, reason: str, project_root: str = "", memory_root: str = "") -> PreflightResult:
+def _blocked_result(
+    task: str, reason: str, project_root: str = "", memory_root: str = ""
+) -> PreflightResult:
     return PreflightResult(
         status="blocked",
         operation=OPERATION,
@@ -783,12 +946,22 @@ def run_preflight(
     try:
         project_root, layout = _resolve_project(project, session_id)
     except ProjectMismatchError as exc:
-        return _blocked_result(task, f"project mismatch: {exc}", memory_root=str(Path(exc.resolved_project) / '.oem'), project_root=exc.resolved_project)
+        return _blocked_result(
+            task,
+            f"project mismatch: {exc}",
+            memory_root=str(Path(exc.resolved_project) / ".oem"),
+            project_root=exc.resolved_project,
+        )
     except ProjectUnresolvedError as exc:
         return _blocked_result(task, f"project unresolved: {exc}")
     except FileNotFoundError as exc:
         missing_root = Path(str(exc))
-        return _blocked_result(task, f".oem missing at {missing_root}", project_root=str(missing_root.parent), memory_root=str(missing_root))
+        return _blocked_result(
+            task,
+            f".oem missing at {missing_root}",
+            project_root=str(missing_root.parent),
+            memory_root=str(missing_root),
+        )
     except Exception as exc:  # pragma: no cover - defensive guard
         logger.exception("Unexpected preflight project-resolution failure")
         return PreflightResult(
@@ -839,7 +1012,9 @@ def run_preflight(
                     score=breakdown.score,
                     reason=breakdown.reason,
                     source_path=concept.source_path,
-                    snippet=concept.summary[:PARAGRAPH_CHAR_LIMIT] if concept.summary else None,
+                    snippet=concept.summary[:PARAGRAPH_CHAR_LIMIT]
+                    if concept.summary
+                    else None,
                 )
             )
 
@@ -859,18 +1034,30 @@ def run_preflight(
         if memory_items:
             mem_candidates = []
             for m in memory_items:
-                mem_candidates.append({
-                    "id": m.id,
-                    "document": ((m.title or "") + "\n\n" + (m.snippet or "")).strip(),
-                    "metadata": {
-                        "title": m.title or "",
+                mem_candidates.append(
+                    {
+                        "id": m.id,
+                        "document": (
+                            (m.title or "") + "\n\n" + (m.snippet or "")
+                        ).strip(),
+                        "metadata": {
+                            "title": m.title or "",
+                            "source_path": m.source_path,
+                            "memory_type": m.memory_type,
+                            "scope": m.scope,
+                            "timestamp": m.timestamp,
+                            "event_id": m.event_id,
+                        },
+                        "score": 0.0,
+                        "title": m.title,
+                        "snippet": m.snippet,
                         "source_path": m.source_path,
-                    },
-                    "score": 0.0,
-                    "title": m.title,
-                    "snippet": m.snippet,
-                    "source_path": m.source_path,
-                })
+                        "memory_type": m.memory_type,
+                        "scope": m.scope,
+                        "timestamp": m.timestamp,
+                        "event_id": m.event_id,
+                    }
+                )
             ranked_mems = rank_search_results(task, mem_candidates)
             for rm in ranked_mems:
                 fs = rm.get("final_score", rm.get("score", 0.0))
@@ -886,13 +1073,26 @@ def run_preflight(
                     make_match(
                         kind="memory",
                         id=rm.get("id"),
-                        title=rm.get("title") or rm.get("metadata", {}).get("title", ""),
+                        title=rm.get("title")
+                        or rm.get("metadata", {}).get("title", ""),
                         score=round(fs, 3),
                         reason="; ".join(rm.get("ranking_reason", ["memory ranked"])),
-                        source_path=rm.get("source_path") or rm.get("metadata", {}).get("source_path"),
+                        source_path=rm.get("source_path")
+                        or rm.get("metadata", {}).get("source_path"),
                         snippet=rm.get("snippet"),
                         metadata={
-                            "memory_type": rm.get("memory_type"),
+                            "source_path": rm.get("source_path")
+                            if rm.get("source_path") is not None
+                            else rm.get("metadata", {}).get("source_path"),
+                            "memory_type": rm.get("memory_type")
+                            if rm.get("memory_type") is not None
+                            else rm.get("metadata", {}).get("memory_type"),
+                            "scope": rm.get("scope")
+                            or rm.get("metadata", {}).get("scope"),
+                            "timestamp": rm.get("timestamp")
+                            or rm.get("metadata", {}).get("timestamp"),
+                            "event_id": rm.get("event_id")
+                            or rm.get("metadata", {}).get("event_id"),
                             "base_score": rm.get("base_score"),
                             "final_score": rm.get("final_score"),
                             "ranking_reason": rm.get("ranking_reason", []),
@@ -902,14 +1102,16 @@ def run_preflight(
                     )
                 )
 
-
         matched_skills = _sort_matches(matched_skills)
         matched_concepts = _sort_matches(matched_concepts)
         matched_memory = _sort_matches(matched_memory)
-        source_suggestions = _sort_matches(_build_source_suggestions(task, layout, matched_skills, matched_concepts))
+        source_suggestions = _sort_matches(
+            _build_source_suggestions(task, layout, matched_skills, matched_concepts)
+        )
 
         # Directives and workflows matching
         import hashlib
+
         matched_directives = []
         selected_workflow = None
         try:
@@ -917,27 +1119,44 @@ def run_preflight(
                 get_db_connection,
                 get_active_directives,
                 match_directives,
-                resolve_selected_workflow
+                resolve_selected_workflow,
             )
+
             if layout.instruction_ledger_path.exists():
                 conn = get_db_connection(layout.instruction_ledger_path)
                 active_dirs = get_active_directives(conn)
-                matched_directives = match_directives(task, active_dirs, matched_skills, matched_concepts)
+                matched_directives = match_directives(
+                    task, active_dirs, matched_skills, matched_concepts
+                )
                 selected_workflow = resolve_selected_workflow(task, matched_directives)
-                
-                # Record match history
-                from datetime import datetime
-                now_str = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-                task_hash = hashlib.sha256(task.encode("utf-8")).hexdigest()[:12]
-                for md in matched_directives:
-                    conn.execute("""
-                        INSERT OR REPLACE INTO session_directive_matches (
-                            session_id, directive_id, task_hash, match_score, reason, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                    """, (session_id or "default_session", md["id"], task_hash, md["score"], md["reason"], now_str))
-                conn.close()
+
+                if write_audit:
+                    # Record match history
+                    from datetime import datetime
+
+                    now_str = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+                    task_hash = hashlib.sha256(task.encode("utf-8")).hexdigest()[:12]
+                    for md in matched_directives:
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO session_directive_matches (
+                                session_id, directive_id, task_hash, match_score, reason, created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                            (
+                                session_id or "default_session",
+                                md["id"],
+                                task_hash,
+                                md["score"],
+                                md["reason"],
+                                now_str,
+                            ),
+                        )
         except Exception as e:
             warnings.append(f"Failed to match directives: {e}")
+        finally:
+            if "conn" in locals() and conn is not None:
+                conn.close()
 
         memory_relevance = _evaluate_matched_memory_relevance(
             matched_memory, task_targets, task
@@ -955,10 +1174,18 @@ def run_preflight(
             if top_match is None or candidate.score > top_match.score:
                 top_match = candidate
 
-        forcing_directives = [md for md in matched_directives if md.get("can_force_required")]
-        top_forcing_directive = max(forcing_directives, key=lambda md: md.get("score", 0.0), default=None)
+        forcing_directives = [
+            md for md in matched_directives if md.get("can_force_required")
+        ]
+        top_forcing_directive = max(
+            forcing_directives, key=lambda md: md.get("score", 0.0), default=None
+        )
         top_semantic_directive = max(
-            (md for md in matched_directives if md.get("match_class") == "semantic_directive_match"),
+            (
+                md
+                for md in matched_directives
+                if md.get("match_class") == "semantic_directive_match"
+            ),
             key=lambda md: md.get("score", 0.0),
             default=None,
         )
@@ -994,7 +1221,9 @@ def run_preflight(
                         "Generic continuation detected but no active_work_item or active_topic "
                         "found (workspace root resolved)."
                     )
-                    warnings.append("workspace_resolved_active_work_unknown; inspect memory or ask user.")
+                    warnings.append(
+                        "workspace_resolved_active_work_unknown; inspect memory or ask user."
+                    )
 
                 # Surface field-specific conflicts
                 for c in ident.conflicts:
@@ -1012,11 +1241,16 @@ def run_preflight(
                     elif c.severity == "warning" and decision != "required":
                         decision = "suggest"
                         reason = "active_work_conflict"
-                        reason_detail = f"Active-work field signals differ on {c.semantic_field}"
+                        reason_detail = (
+                            f"Active-work field signals differ on {c.semantic_field}"
+                        )
 
                 # Append relevant directives as supporting context
                 for md in matched_directives:
-                    if md.get("match_class") in {"generic_lexical_match", "weak_directive_match"}:
+                    if md.get("match_class") in {
+                        "generic_lexical_match",
+                        "weak_directive_match",
+                    }:
                         continue
                     supporting_reasons.append(f"directive:{md['title']}")
             except Exception as e:
@@ -1042,11 +1276,19 @@ def run_preflight(
                 f"Decision/Failure chunk(s) tied to task target."
             )
             for d in strong_details:
-                supporting_reasons.append(f"strong_memory:{d['type']}:{d['title'][:60]}")
+                supporting_reasons.append(
+                    f"strong_memory:{d['type']}:{d['title'][:60]}"
+                )
 
         # top_match ≥ 8.0 → required (only for high-value memory or non-memory)
-        if decision == "noop" and top_match is not None and top_match.score >= REQUIRED_THRESHOLD:
-            if top_match.kind != "memory" or (top_match.metadata or {}).get("memory_type") in ("decision", "failure", "outcome"):
+        if (
+            decision == "noop"
+            and top_match is not None
+            and top_match.score >= REQUIRED_THRESHOLD
+        ):
+            if top_match.kind != "memory" or (top_match.metadata or {}).get(
+                "memory_type"
+            ) in ("decision", "failure", "outcome"):
                 decision = "required"
                 reason = f"{top_match.kind} matched strongly: {top_match.title}"
 
@@ -1065,16 +1307,28 @@ def run_preflight(
                     f"Active-work contradiction: {c}"
                     for c in active_work.contradictions
                 )
-        if decision == "noop" and active_work is not None and active_work.has_active_work:
+        if (
+            decision == "noop"
+            and active_work is not None
+            and active_work.has_active_work
+        ):
             decision = "required"
             n_items = len(active_work.items)
-            reason = f"active work detected ({n_items} item{'s' if n_items != 1 else ''})"
+            reason = (
+                f"active work detected ({n_items} item{'s' if n_items != 1 else ''})"
+            )
             if active_work.contradictions:
                 reason += "; state surfaces conflict"
 
         # top_match ≥ 4.0 → suggest
-        if decision == "noop" and top_match is not None and top_match.score >= SUGGEST_THRESHOLD:
-            if top_match.kind != "memory" or not is_only_weak_memory_matches(matched_memory, task_targets):
+        if (
+            decision == "noop"
+            and top_match is not None
+            and top_match.score >= SUGGEST_THRESHOLD
+        ):
+            if top_match.kind != "memory" or not is_only_weak_memory_matches(
+                matched_memory, task_targets
+            ):
                 decision = "suggest"
                 reason = f"{top_match.kind} matched: {top_match.title}"
 
@@ -1107,7 +1361,11 @@ def run_preflight(
             reason = f"active work signals detected (score {active_work.score:.1f})"
 
         # aggregate memory → suggest
-        if decision == "noop" and len(matched_memory) >= 3 and not is_only_weak_memory_matches(matched_memory, task_targets):
+        if (
+            decision == "noop"
+            and len(matched_memory) >= 3
+            and not is_only_weak_memory_matches(matched_memory, task_targets)
+        ):
             top_scores = sorted((m.score for m in matched_memory), reverse=True)[:5]
             if sum(top_scores) >= 8.0:
                 decision = "suggest"
@@ -1136,20 +1394,27 @@ def run_preflight(
                     }
                 for c in proj.conflicts:
                     unique_high = set(
-                        s.project for s in proj.sources
+                        s.project
+                        for s in proj.sources
                         if s.confidence == "high" and s.project is not None
                     )
                     if c.severity == "error" and len(unique_high) >= 3:
                         decision = "required"
-                        reason = f"active project conflict (3-way): {', '.join(c.sources)}"
+                        reason = (
+                            f"active project conflict (3-way): {', '.join(c.sources)}"
+                        )
                         break
                     elif c.severity == "warning" and len(unique_high) >= 2:
                         decision = "suggest"
-                        reason = f"active project conflict (2-way): {', '.join(c.sources)}"
+                        reason = (
+                            f"active project conflict (2-way): {', '.join(c.sources)}"
+                        )
                         break
                     else:
                         decision = "suggest"
-                        reason = f"active project signals differ: {', '.join(c.sources)}"
+                        reason = (
+                            f"active project signals differ: {', '.join(c.sources)}"
+                        )
                         break
                 for c in proj.conflicts:
                     warnings.append(
@@ -1206,7 +1471,8 @@ def run_preflight(
                 result = PreflightResult(
                     **{
                         **result.__dict__,
-                        "warnings": result.warnings + [f"Preflight audit write failed: {exc}"],
+                        "warnings": result.warnings
+                        + [f"Preflight audit write failed: {exc}"],
                     }
                 )
 

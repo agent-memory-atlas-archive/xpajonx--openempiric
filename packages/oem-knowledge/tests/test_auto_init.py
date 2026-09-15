@@ -1,9 +1,8 @@
 import json
-from pathlib import Path
 
 import pytest
 from oem_knowledge.engine import KnowledgeEngine
-from oem_knowledge.runtime.runner import _auto_recover_stale_session, _link_plugin
+from oem_knowledge.runtime.runner import _auto_recover_stale_session, run_agent
 from oem_knowledge.runtime.session import SessionState
 
 
@@ -42,6 +41,7 @@ class TestAutoInitWizard:
 class TestPluginHealthCheck:
     def test_health_returns_false_when_plugin_missing(self, tmp_path, monkeypatch):
         from oem_knowledge.adapters.opencode.adapter import OpenCodeAdapter
+
         eng = KnowledgeEngine(project_path=tmp_path)
 
         isolated_plugins = tmp_path / "isolated_plugins"
@@ -55,6 +55,7 @@ class TestPluginHealthCheck:
 
     def test_health_returns_true_when_symlink_valid(self, tmp_path, monkeypatch):
         from oem_knowledge.adapters.opencode.adapter import OpenCodeAdapter
+
         eng = KnowledgeEngine(project_path=tmp_path)
 
         repo_root = tmp_path / "repo"
@@ -80,6 +81,7 @@ class TestPluginHealthCheck:
 
     def test_health_returns_false_when_symlink_broken(self, tmp_path, monkeypatch):
         from oem_knowledge.adapters.opencode.adapter import OpenCodeAdapter
+
         eng = KnowledgeEngine(project_path=tmp_path)
 
         repo_root = tmp_path / "repo"
@@ -106,6 +108,7 @@ class TestPluginHealthCheck:
 
     def test_base_adapter_verify_health_delegates_to_mcp(self, tmp_path):
         from oem_knowledge.adapters.base import BaseAdapter
+
         eng = KnowledgeEngine(project_path=tmp_path)
         adapter = BaseAdapter(eng, str(tmp_path))
         healthy, msg = adapter.verify_health()
@@ -113,6 +116,46 @@ class TestPluginHealthCheck:
 
 
 class TestAutoRecovery:
+    def test_active_marker_collision_exits_before_agent_launch(self, engine, tmp_path, monkeypatch):
+        harness = engine._resolve_harness(str(tmp_path))
+        active_file = harness / "state" / "active_session.json"
+        existing = SessionState.create(
+            session_id="other_session",
+            agent="opencode",
+            project=str(tmp_path),
+            transcript_path=str(tmp_path / "chat.md"),
+            context_path=str(tmp_path / "ctx.json"),
+            temp_instructions=str(tmp_path / "inst.md"),
+        )
+        existing.status = "running"
+        existing.save(active_file)
+
+        monkeypatch.setattr(
+            "oem_knowledge.runtime.runner._auto_recover_stale_session",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr(
+            "oem_knowledge.runtime.runner._ensure_workspace_ready",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr(
+            "oem_knowledge.adapters.get_adapter",
+            lambda *args, **kwargs: object(),
+        )
+        monkeypatch.setattr(
+            "oem_knowledge.runtime.readiness.check_opencode_config_valid",
+            lambda: ("success", ""),
+        )
+        config_dir = tmp_path / "config" / "opencode"
+        config_dir.mkdir(parents=True)
+        (config_dir / "opencode.jsonc").write_text('{"mcp":{"openempiric":{}}}')
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+        with pytest.raises(SystemExit) as exc_info:
+            run_agent("opencode", engine, str(tmp_path), args=None)
+
+        assert exc_info.value.code == 1
+
     def test_no_stale_session_does_nothing(self, engine, tmp_path):
         harness = engine._resolve_harness(str(tmp_path))
         active_file = harness / "state" / "active_session.json"
@@ -217,12 +260,14 @@ class TestAutoRecovery:
 class TestMemoryContext:
     def test_context_contains_memory_key(self, engine, tmp_path):
         from oem_knowledge.runtime.context import _compile_oem_context
+
         ctx = _compile_oem_context(engine)
         assert "memory_context" in ctx
         assert "project memory is already active" in ctx["memory_context"].lower()
 
     def test_context_mentions_retrieval_when_relevant(self, engine, tmp_path):
         from oem_knowledge.runtime.context import _compile_oem_context
+
         ctx = _compile_oem_context(engine)
         mc = ctx["memory_context"].lower()
         assert "knowledge_read" in mc
@@ -234,23 +279,24 @@ class TestCorruptedDatabaseRecovery:
         harness = eng._resolve_harness(str(tmp_path))
         db_dir = harness / ".local_vector_db"
         db_dir.mkdir(parents=True, exist_ok=True)
-        
+
         # Write binary garbage to simulate a corrupted database
         garbage_file = db_dir / "vectors.db"
         garbage_file.write_bytes(b"\x00\xff\xee\xddgarbage_data" * 100)
-        
+
         # Access vector_store, which should self-heal and return a healthy store
         store = eng.search.vector_store
         assert store is not None
-        
+
         # The store should be accessible and count should be 0
         assert store.count() == 0
 
     def test_database_deletion_recovery_scenario(self, tmp_path):
         import shutil
+
         eng = KnowledgeEngine(project_path=tmp_path)
         harness = eng._resolve_harness(str(tmp_path))
-        
+
         # 1. Create a dummy concept file
         wiki_dir = harness / "wiki"
         wiki_dir.mkdir(parents=True, exist_ok=True)
@@ -264,22 +310,22 @@ class TestCorruptedDatabaseRecovery:
             "# Database Recovery Concept\n\n"
             "This is a specific queryable concept for testing database deletion recovery."
         )
-        
+
         # Index it initially
         eng.search.index_all()
-        
+
         # 2. Verify search works
         results_before = eng.search.search("database deletion recovery", k=1)
         assert len(results_before) == 1
         assert results_before[0]["metadata"]["title"] == "Database Recovery Concept"
-        
+
         # 3. Delete .local_vector_db
         db_dir = harness / ".local_vector_db"
         shutil.rmtree(db_dir)
-        
+
         # Reset the cached collections on eng
         eng.search._vector_store = None
-        
+
         # 4 & 5. Search same concepts (should trigger auto-indexing and return the same result)
         results_after = eng.search.search("database deletion recovery", k=1)
         assert len(results_after) == 1

@@ -8,17 +8,20 @@ from unittest.mock import patch, MagicMock
 from oem_knowledge.engine import KnowledgeEngine
 from oem_knowledge.services.search import SearchService
 
+
 @pytest.fixture
 def temp_project(tmp_path):
     project_dir = tmp_path / "test_project"
     project_dir.mkdir()
     engine = KnowledgeEngine(project_dir)
     engine.init_project(str(project_dir))
-    
+
     # Create test markdown files in the actual concepts/wiki directory
     wiki_dir = engine._concepts_dir(str(project_dir))
     wiki_dir.mkdir(parents=True, exist_ok=True)
-    (wiki_dir / "concept1.md").write_text("# Concept 1\n\nSome body text [[LinkedConcept]]")
+    (wiki_dir / "concept1.md").write_text(
+        "# Concept 1\n\nSome body text [[LinkedConcept]]"
+    )
     (wiki_dir / "concept2.md").write_text("# Concept 2\n\nSome other text")
 
     yield project_dir
@@ -40,7 +43,8 @@ def test_oem_wiki_chunks_remain_indexed_with_ingestion_metadata(temp_project):
     assert stats["status"] == "success"
     chunks = engine.search.vector_store.all_chunks()
     wiki_chunks = [
-        chunk for chunk in chunks
+        chunk
+        for chunk in chunks
         if chunk["metadata"].get("rel_path", "").startswith(".oem/wiki/")
     ]
     assert wiki_chunks
@@ -56,84 +60,111 @@ def test_oem_wiki_chunks_remain_indexed_with_ingestion_metadata(temp_project):
         for result in results
     )
 
+
 def test_vector_store_write_failure_during_index_all(temp_project, caplog):
     engine = KnowledgeEngine(temp_project)
-    
+
     # Mock upsert_batch on vector_store to raise sqlite3.Error
     store = engine.search.vector_store
-    with patch.object(store, "upsert_batch", side_effect=sqlite3.Error("Disk full / DB Locked")):
+    with patch.object(
+        store, "upsert_batch", side_effect=sqlite3.Error("Disk full / DB Locked")
+    ):
         with caplog.at_level(logging.ERROR):
             stats = engine.search.index_all(force=True)
             assert stats["status"] == "error"
             assert "Disk full / DB Locked" in stats["error"]
             assert any("Batch upsert error" in r.message for r in caplog.records)
 
-def test_search_fallback_logs_warning_on_primary_retrieval_failure(temp_project, caplog):
+
+def test_search_fallback_logs_warning_on_primary_retrieval_failure(
+    temp_project, caplog
+):
     engine = KnowledgeEngine(temp_project)
-    
+
     # Pre-populate some concept in registry so fallback has something to search
     reg_path = engine.state.engine._registry_path(str(temp_project))
     reg_path.parent.mkdir(parents=True, exist_ok=True)
-    reg_path.write_text(json.dumps({
-        "concept_001": {
-            "canonical_name": "ai-safety",
-            "aliases": ["artificial intelligence safety"],
-            "status": "validated",
-            "confidence": 3,
-            "evidence_count": 2
-        }
-    }))
-    
+    reg_path.write_text(
+        json.dumps(
+            {
+                "concept_001": {
+                    "canonical_name": "ai-safety",
+                    "aliases": ["artificial intelligence safety"],
+                    "status": "validated",
+                    "confidence": 3,
+                    "evidence_count": 2,
+                }
+            }
+        )
+    )
+
     # Mock all_chunks to raise exception
     store = engine.search.vector_store
-    with patch.object(store, "all_chunks", side_effect=sqlite3.Error("Mock read error")):
+    with patch.object(
+        store, "all_chunks", side_effect=sqlite3.Error("Mock read error")
+    ):
         with caplog.at_level(logging.WARNING):
             results = engine.search.search("ai-safety", k=3)
             # Should fallback to registry search
             assert len(results) > 0
             assert results[0]["metadata"]["title"] == "ai-safety"
-            
+
             # Verify warning was logged
             warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
-            assert any("Vector database search failed, falling back to registry-only" in w for w in warnings)
+            assert any(
+                "Vector database search failed, falling back to registry-only" in w
+                for w in warnings
+            )
+
 
 def test_session_commit_reports_partial_if_index_update_partial(temp_project):
     engine = KnowledgeEngine(temp_project)
-    
+
     # Mock index_isolated to return partial status
-    with patch.object(engine, "index_isolated", return_value={"status": "partial", "error": "Mock partial error"}):
+    with patch.object(
+        engine,
+        "index_isolated",
+        return_value={"status": "partial", "error": "Mock partial error"},
+    ):
         res = engine.session_commit(
             str(temp_project),
             conversation_text="Hypothesis: AI safety is important",
-            session_id="session_test_1"
+            session_id="session_test_1",
         )
         assert res["status"] == "partial"
         assert any("indexing failed: Mock partial error" in w for w in res["warnings"])
 
+
 def test_session_commit_reports_error_if_index_update_fails(temp_project):
     engine = KnowledgeEngine(temp_project)
-    
+
     # Mock index_isolated to return error status
-    with patch.object(engine, "index_isolated", return_value={"status": "error", "error": "Mock DB error"}):
+    with patch.object(
+        engine,
+        "index_isolated",
+        return_value={"status": "error", "error": "Mock DB error"},
+    ):
         res = engine.session_commit(
             str(temp_project),
             conversation_text="Hypothesis: AI safety is important",
-            session_id="session_test_2"
+            session_id="session_test_2",
         )
         assert res["status"] == "error"
         assert res["failed_step"] == "indexing"
         assert "Mock DB error" in res["message"]
 
+
 def test_failed_files_and_chunks_counted_in_index_stats(temp_project, caplog):
     engine = KnowledgeEngine(temp_project)
-    
+
     # Mock chunk_markdown to raise exception for concept1.md
     original_chunk_markdown = engine.search.chunk_markdown
+
     def side_effect(fp, rel_path):
         if "concept1.md" in str(fp):
             raise OSError("Mock read failure")
         return original_chunk_markdown(fp, rel_path)
-        
+
     with patch.object(engine.search, "chunk_markdown", side_effect=side_effect):
         with caplog.at_level(logging.WARNING):
             stats = engine.search.index_all(force=True)
@@ -182,7 +213,8 @@ code block with dashes
 
     chunks = engine.search.vector_store.all_chunks()
     wiki_chunks = [
-        c for c in chunks
+        c
+        for c in chunks
         if c["metadata"].get("rel_path", "").endswith("concept_010.md")
     ]
     assert len(wiki_chunks) > 0
@@ -201,7 +233,8 @@ code block with dashes
 
     # No false frontmatter warnings from chunking
     chunk_warnings = [
-        r.message for r in caplog.records
+        r.message
+        for r in caplog.records
         if "Frontmatter warning" in r.message and "concept_010" in r.message
     ]
     assert len(chunk_warnings) == 0
@@ -230,7 +263,8 @@ This concept tests metadata propagation to chunks.
     engine.search.index_all(force=True)
     chunks = engine.search.vector_store.all_chunks()
     wiki_chunks = [
-        c for c in chunks
+        c
+        for c in chunks
         if c["metadata"].get("rel_path", "").endswith("concept_050.md")
     ]
     assert len(wiki_chunks) > 0
@@ -266,20 +300,24 @@ Content.
     # Chunking still proceeds
     chunks = engine.search.vector_store.all_chunks()
     wiki_chunks = [
-        c for c in chunks
+        c
+        for c in chunks
         if c["metadata"].get("rel_path", "").endswith("concept_bad_fm.md")
     ]
     assert len(wiki_chunks) > 0
 
     # Warning emitted exactly once for this file
     chunk_warnings = [
-        r.message for r in caplog.records
+        r.message
+        for r in caplog.records
         if "Frontmatter warning" in r.message and "concept_bad_fm" in r.message
     ]
     assert len(chunk_warnings) == 1
 
 
-def test_retrieval_preserves_decision_failure_observation_chunks_from_large_concept(temp_project):
+def test_retrieval_preserves_decision_failure_observation_chunks_from_large_concept(
+    temp_project,
+):
     engine = KnowledgeEngine(temp_project)
     wiki_dir = engine._concepts_dir(str(temp_project))
     wiki_dir.mkdir(parents=True, exist_ok=True)
@@ -314,7 +352,8 @@ This concept stores many learnings.
     # All chunks retrievable
     chunks = engine.search.vector_store.all_chunks()
     wiki_chunks = [
-        c for c in chunks
+        c
+        for c in chunks
         if c["metadata"].get("rel_path", "").endswith("concept_099.md")
     ]
     # Should have at least 2 chunks (Introduction + Summary)
@@ -336,14 +375,25 @@ def test_record_concept_references_is_best_effort_for_search(temp_project):
         {
             "id": "concept_001#chunk_0",
             "document": "Document: .oem/wiki/concept_001.md\n\nAI safety notes",
-            "metadata": {"concept_id": "concept_001", "rel_path": ".oem/wiki/concept_001.md"},
+            "metadata": {
+                "concept_id": "concept_001",
+                "rel_path": ".oem/wiki/concept_001.md",
+            },
             "score": 1.0,
         }
     ]
 
-    with patch.object(engine.search, "_collect_raw_candidates", return_value=candidates):
-        with patch("oem_knowledge.services.search.rank_search_results", return_value=candidates):
-            with patch.object(engine.state, "record_concept_references", side_effect=RuntimeError("lock failed")):
+    with patch.object(
+        engine.search, "_collect_raw_candidates", return_value=candidates
+    ):
+        with patch(
+            "oem_knowledge.services.search.rank_search_results", return_value=candidates
+        ):
+            with patch.object(
+                engine.state,
+                "record_concept_references",
+                side_effect=RuntimeError("lock failed"),
+            ):
                 results = engine.search.search("AI safety", k=1, hybrid=False)
 
     assert len(results) == 1
@@ -356,13 +406,19 @@ def test_search_records_only_returned_results_not_raw_candidates(temp_project):
         {
             "id": "concept_001#chunk_0",
             "document": "Document: .oem/wiki/concept_001.md\n\nFirst returned concept",
-            "metadata": {"concept_id": "concept_001", "rel_path": ".oem/wiki/concept_001.md"},
+            "metadata": {
+                "concept_id": "concept_001",
+                "rel_path": ".oem/wiki/concept_001.md",
+            },
             "score": 1.0,
         },
         {
             "id": "concept_002#chunk_0",
             "document": "Document: .oem/wiki/concept_002.md\n\nRaw candidate only",
-            "metadata": {"concept_id": "concept_002", "rel_path": ".oem/wiki/concept_002.md"},
+            "metadata": {
+                "concept_id": "concept_002",
+                "rel_path": ".oem/wiki/concept_002.md",
+            },
             "score": 0.9,
         },
     ]
@@ -370,11 +426,21 @@ def test_search_records_only_returned_results_not_raw_candidates(temp_project):
 
     def capture(concept_ids, **kwargs):
         recorded.extend(concept_ids)
-        return {"status": "success", "updated": len(concept_ids), "concept_ids": list(concept_ids)}
+        return {
+            "status": "success",
+            "updated": len(concept_ids),
+            "concept_ids": list(concept_ids),
+        }
 
-    with patch.object(engine.search, "_collect_raw_candidates", return_value=candidates):
-        with patch("oem_knowledge.services.search.rank_search_results", return_value=candidates):
-            with patch.object(engine.state, "record_concept_references", side_effect=capture):
+    with patch.object(
+        engine.search, "_collect_raw_candidates", return_value=candidates
+    ):
+        with patch(
+            "oem_knowledge.services.search.rank_search_results", return_value=candidates
+        ):
+            with patch.object(
+                engine.state, "record_concept_references", side_effect=capture
+            ):
                 results = engine.search.search("returned", k=1, hybrid=False)
 
     assert [r["metadata"]["concept_id"] for r in results] == ["concept_001"]
@@ -387,12 +453,17 @@ def test_debug_ranking_does_not_update_reference_metadata(temp_project):
         {
             "id": "concept_001#chunk_0",
             "document": "Document: .oem/wiki/concept_001.md\n\nDebug concept",
-            "metadata": {"concept_id": "concept_001", "rel_path": ".oem/wiki/concept_001.md"},
+            "metadata": {
+                "concept_id": "concept_001",
+                "rel_path": ".oem/wiki/concept_001.md",
+            },
             "score": 1.0,
         }
     ]
 
-    with patch.object(engine.search, "_collect_raw_candidates", return_value=candidates):
+    with patch.object(
+        engine.search, "_collect_raw_candidates", return_value=candidates
+    ):
         with patch.object(engine.state, "record_concept_references") as record_refs:
             report = engine.search.debug_ranking("debug concept", k=1, hybrid=False)
 
@@ -540,7 +611,10 @@ def test_index_concept_events_empty_concept(temp_project):
 
     # Also test with a concept that exists but has no events
     registry = engine.state._load_registry(str(temp_project))
-    registry["empty_concept"] = {"canonical_name": "Empty Concept", "status": "candidate"}
+    registry["empty_concept"] = {
+        "canonical_name": "Empty Concept",
+        "status": "candidate",
+    }
     engine.state._save_registry(registry, str(temp_project))
 
     count = engine.search.index_concept_events("empty_concept", str(temp_project))
@@ -579,7 +653,9 @@ def test_index_concept_events_idempotent(temp_project):
     assert count1 == 1
 
     chunks_after_first = engine.search.vector_store.all_chunks()
-    event_chunks_1 = [c for c in chunks_after_first if c["metadata"].get("source") == "events.jsonl"]
+    event_chunks_1 = [
+        c for c in chunks_after_first if c["metadata"].get("source") == "events.jsonl"
+    ]
     assert len(event_chunks_1) == 1
 
     # Second call — UPSERT should not create duplicate chunks
@@ -587,7 +663,9 @@ def test_index_concept_events_idempotent(temp_project):
     assert count2 == 1
 
     chunks_after_second = engine.search.vector_store.all_chunks()
-    event_chunks_2 = [c for c in chunks_after_second if c["metadata"].get("source") == "events.jsonl"]
+    event_chunks_2 = [
+        c for c in chunks_after_second if c["metadata"].get("source") == "events.jsonl"
+    ]
     assert len(event_chunks_2) == 1  # Still only 1 chunk, not 2
 
 
@@ -597,18 +675,31 @@ def test_record_concept_references_never_raises_to_search(temp_project):
         {
             "id": "concept_001#chunk_0",
             "document": "Document: .oem/wiki/concept_001.md\n\nAI safety notes",
-            "metadata": {"concept_id": "concept_001", "rel_path": ".oem/wiki/concept_001.md"},
+            "metadata": {
+                "concept_id": "concept_001",
+                "rel_path": ".oem/wiki/concept_001.md",
+            },
             "score": 1.0,
         }
     ]
 
     # record_concept_references now handles errors internally,
     # so even a lock failure should never propagate to search
-    with patch.object(engine.search, "_collect_raw_candidates", return_value=candidates):
-        with patch("oem_knowledge.services.search.rank_search_results", return_value=candidates):
+    with patch.object(
+        engine.search, "_collect_raw_candidates", return_value=candidates
+    ):
+        with patch(
+            "oem_knowledge.services.search.rank_search_results", return_value=candidates
+        ):
             with patch.object(
-                engine.state, "record_concept_references",
-                return_value={"status": "error", "updated": 0, "concept_ids": [], "error": "simulated failure"},
+                engine.state,
+                "record_concept_references",
+                return_value={
+                    "status": "error",
+                    "updated": 0,
+                    "concept_ids": [],
+                    "error": "simulated failure",
+                },
             ):
                 results = engine.search.search("AI safety", k=1, hybrid=False)
 

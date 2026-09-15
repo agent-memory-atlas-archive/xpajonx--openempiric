@@ -17,9 +17,7 @@ from oem_knowledge.memory_ranking import (
 
 # ── Golden queries ──────────────────────────────────────────────────────────
 
-GOLDEN_ESSAY_ID_QUERY = (
-    "2_Essay/expertise-debt/Essay_ID.md is the open project"
-)
+GOLDEN_ESSAY_ID_QUERY = "2_Essay/expertise-debt/Essay_ID.md is the open project"
 GOLDEN_INDONESIAN_QUERY = (
     "For Indonesian essays continue working means analyze "
     "not write do not modify file unless explicit"
@@ -32,9 +30,7 @@ GOLDEN_NOTEBOOKLM_QUERY = (
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 
-def _create_memory_db(
-    db_path: Path, rows: list[tuple[str, str, dict]]
-) -> None:
+def _create_memory_db(db_path: Path, rows: list[tuple[str, str, dict]]) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     conn.execute(
@@ -64,20 +60,22 @@ def _write_skill(path: Path, content: str) -> None:
 
 class TestRankingReportSummary:
     def test_totals_and_rates(self):
-        summary = summarize_ranking_reports([
-            {
-                "raw_candidates": [{"id": "a"}, {"id": "b"}],
-                "reranked_candidates": [{"id": "b"}],
-                "returned_count": 1,
-                "used_fallback": True,
-            },
-            {
-                "raw_candidates": [],
-                "reranked_candidates": [],
-                "returned_count": 0,
-                "used_fallback": False,
-            },
-        ])
+        summary = summarize_ranking_reports(
+            [
+                {
+                    "raw_candidates": [{"id": "a"}, {"id": "b"}],
+                    "reranked_candidates": [{"id": "b"}],
+                    "returned_count": 1,
+                    "used_fallback": True,
+                },
+                {
+                    "raw_candidates": [],
+                    "reranked_candidates": [],
+                    "returned_count": 0,
+                    "used_fallback": False,
+                },
+            ]
+        )
 
         assert summary == {
             "report_count": 2,
@@ -93,18 +91,21 @@ class TestRankingReportSummary:
         }
 
     def test_expected_id_recall_and_top1(self):
-        summary = summarize_ranking_reports([
-            {
-                "raw_candidates": [{"id": "expected-1"}],
-                "reranked_candidates": [{"id": "expected-1"}],
-                "returned_count": 1,
-            },
-            {
-                "raw_candidates": [{"id": "expected-2"}],
-                "reranked_candidates": [{"id": "other"}, {"id": "expected-2"}],
-                "returned_count": 2,
-            },
-        ], ["expected-1", "expected-2"])
+        summary = summarize_ranking_reports(
+            [
+                {
+                    "raw_candidates": [{"id": "expected-1"}],
+                    "reranked_candidates": [{"id": "expected-1"}],
+                    "returned_count": 1,
+                },
+                {
+                    "raw_candidates": [{"id": "expected-2"}],
+                    "reranked_candidates": [{"id": "other"}, {"id": "expected-2"}],
+                    "returned_count": 2,
+                },
+            ],
+            ["expected-1", "expected-2"],
+        )
 
         assert summary["raw_recall_count"] == 2
         assert summary["raw_recall_rate"] == 1.0
@@ -121,7 +122,9 @@ class TestRankingReportSummary:
     @pytest.mark.parametrize("expected_ids", [[""], ["  "], [1], ["a", "b"]])
     def test_invalid_expected_ids(self, expected_ids):
         with pytest.raises(ValueError):
-            summarize_ranking_reports([{"raw_candidates": [], "reranked_candidates": []}], expected_ids)
+            summarize_ranking_reports(
+                [{"raw_candidates": [], "reranked_candidates": []}], expected_ids
+            )
 
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -202,7 +205,14 @@ def preflight_project(tmp_path: Path) -> Path:
 class TestDebugReportStructure:
     def test_report_includes_required_fields(self):
         targets = extract_query_targets(GOLDEN_ESSAY_ID_QUERY)
-        raw = [{"id": "r1", "document": "some doc", "metadata": {"title": "T"}, "score": 5.0}]
+        raw = [
+            {
+                "id": "r1",
+                "document": "some doc",
+                "metadata": {"title": "T"},
+                "score": 5.0,
+            }
+        ]
         reranked = rank_search_results(GOLDEN_ESSAY_ID_QUERY, raw)
 
         report = build_ranking_debug_report(
@@ -304,30 +314,34 @@ class TestGoldenQueryHarness:
         return db_path
 
     def test_golden_essay_id(self, harness_project: Path):
-        db_path = self._seed_db(harness_project, [
-            (
-                "essay_id_dec",
-                "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.\n"
-                "1,667 words, Indonesian master draft.",
-                {"source": "d.md", "title": "Decision: Essay_ID.md"},
-            ),
-            (
-                "noisy_command_log",
-                "Command output: " + ("essay project expertise debt indonesian master " * 100),
-                {"source": "l.md", "title": "essay search log"},
-            ),
-            (
-                "topic_only",
-                "The essay project has some notes about expertise debt "
-                "in the Indonesian context. " * 50,
-                {"source": "t.md", "title": "topic notes"},
-            ),
-            (
-                "huge_search_dump",
-                "Search results:" + (" essay essay_ID expertise debt " * 80),
-                {"source": "s.md", "title": "search results"},
-            ),
-        ])
+        db_path = self._seed_db(
+            harness_project,
+            [
+                (
+                    "essay_id_dec",
+                    "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.\n"
+                    "1,667 words, Indonesian master draft.",
+                    {"source": "d.md", "title": "Decision: Essay_ID.md"},
+                ),
+                (
+                    "noisy_command_log",
+                    "Command output: "
+                    + ("essay project expertise debt indonesian master " * 100),
+                    {"source": "l.md", "title": "essay search log"},
+                ),
+                (
+                    "topic_only",
+                    "The essay project has some notes about expertise debt "
+                    "in the Indonesian context. " * 50,
+                    {"source": "t.md", "title": "topic notes"},
+                ),
+                (
+                    "huge_search_dump",
+                    "Search results:" + (" essay essay_ID expertise debt " * 80),
+                    {"source": "s.md", "title": "search results"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(harness_project))
         try:
             report = eng.search.debug_ranking(GOLDEN_ESSAY_ID_QUERY, k=10)
@@ -340,8 +354,7 @@ class TestGoldenQueryHarness:
 
             reranked_ids = [c["id"] for c in report["reranked_candidates"]]
             assert reranked_ids[0] == "essay_id_dec", (
-                "expected_memory_present_but_ranked_low: "
-                "reranker problem"
+                "expected_memory_present_but_ranked_low: reranker problem"
             )
 
             dec_pos = reranked_ids.index("essay_id_dec")
@@ -364,25 +377,30 @@ class TestGoldenQueryHarness:
             "Do not modify the file unless user explicitly says to edit. "
             "'Continue working' means analyze, not write."
         )
-        db_path = self._seed_db(harness_project, [
-            (
-                "indonesian_rule",
-                rule_doc,
-                {"source": "ind.md", "title": "Indonesian essay rule"},
-            ),
-            (
-                "noisy_command_log",
-                "Command output: " + (
-                    "indonesian essay continue working analyze write modify explicit " * 100
+        db_path = self._seed_db(
+            harness_project,
+            [
+                (
+                    "indonesian_rule",
+                    rule_doc,
+                    {"source": "ind.md", "title": "Indonesian essay rule"},
                 ),
-                {"source": "l.md", "title": "indonesian log"},
-            ),
-            (
-                "huge_topic_dump",
-                "Search results:" + (" indonesian essay workflow " * 80),
-                {"source": "s.md", "title": "indonesian search"},
-            ),
-        ])
+                (
+                    "noisy_command_log",
+                    "Command output: "
+                    + (
+                        "indonesian essay continue working analyze write modify explicit "
+                        * 100
+                    ),
+                    {"source": "l.md", "title": "indonesian log"},
+                ),
+                (
+                    "huge_topic_dump",
+                    "Search results:" + (" indonesian essay workflow " * 80),
+                    {"source": "s.md", "title": "indonesian search"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(harness_project))
         try:
             report = eng.search.debug_ranking(GOLDEN_INDONESIAN_QUERY, k=10)
@@ -395,8 +413,7 @@ class TestGoldenQueryHarness:
 
             reranked_ids = [c["id"] for c in report["reranked_candidates"]]
             assert reranked_ids[0] == "indonesian_rule", (
-                "expected_memory_present_but_ranked_low: "
-                "reranker problem"
+                "expected_memory_present_but_ranked_low: reranker problem"
             )
 
             dec_pos = reranked_ids.index("indonesian_rule")
@@ -415,27 +432,31 @@ class TestGoldenQueryHarness:
             "Handoff: x-becoming-television GET_NOTEBOOK timeout workaround: "
             "pass source_ids explicitly to chat.ask"
         )
-        db_path = self._seed_db(harness_project, [
-            (
-                "notebooklm_workaround",
-                workaround,
-                {"source": "nb.md", "title": "NotebookLM workaround"},
-            ),
-            (
-                "noisy_code",
-                "NotebookLM code chunk about get_notebook and source_ids "
-                "and chat.ask lots of implementation details. " * 20,
-                {"source": "c.md", "title": "implementation code"},
-            ),
-            (
-                "big_topic_dump",
-                "Command output: " + (
-                    "notebookLM x-becoming-television timeout source_ids "
-                    "chat.ask get_notebook " * 80
+        db_path = self._seed_db(
+            harness_project,
+            [
+                (
+                    "notebooklm_workaround",
+                    workaround,
+                    {"source": "nb.md", "title": "NotebookLM workaround"},
                 ),
-                {"source": "l.md", "title": "topic log"},
-            ),
-        ])
+                (
+                    "noisy_code",
+                    "NotebookLM code chunk about get_notebook and source_ids "
+                    "and chat.ask lots of implementation details. " * 20,
+                    {"source": "c.md", "title": "implementation code"},
+                ),
+                (
+                    "big_topic_dump",
+                    "Command output: "
+                    + (
+                        "notebookLM x-becoming-television timeout source_ids "
+                        "chat.ask get_notebook " * 80
+                    ),
+                    {"source": "l.md", "title": "topic log"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(harness_project))
         try:
             report = eng.search.debug_ranking(GOLDEN_NOTEBOOKLM_QUERY, k=10)
@@ -466,29 +487,32 @@ class TestGoldenQueryHarness:
             "Handoff: x-becoming-television GET_NOTEBOOK timeout workaround: "
             "pass source_ids explicitly to chat.ask"
         )
-        db_path = self._seed_db(harness_project, [
-            (
-                "notebooklm_workaround",
-                workaround,
-                {"source": "nb.md", "title": "NotebookLM workaround"},
-            ),
-            (
-                "generic_obs",
-                "Observation: x-becoming-television is the current project.",
-                {"source": "c.md", "title": "current project"},
-            ),
-            (
-                "unrelated_decision",
-                "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.",
-                {"source": "d.md", "title": "Essay open project"},
-            ),
-            (
-                "noisy_code",
-                "NotebookLM code chunk about get_notebook and source_ids "
-                "and chat.ask lots of implementation details. " * 20,
-                {"source": "c.md", "title": "implementation code"},
-            ),
-        ])
+        db_path = self._seed_db(
+            harness_project,
+            [
+                (
+                    "notebooklm_workaround",
+                    workaround,
+                    {"source": "nb.md", "title": "NotebookLM workaround"},
+                ),
+                (
+                    "generic_obs",
+                    "Observation: x-becoming-television is the current project.",
+                    {"source": "c.md", "title": "current project"},
+                ),
+                (
+                    "unrelated_decision",
+                    "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.",
+                    {"source": "d.md", "title": "Essay open project"},
+                ),
+                (
+                    "noisy_code",
+                    "NotebookLM code chunk about get_notebook and source_ids "
+                    "and chat.ask lots of implementation details. " * 20,
+                    {"source": "c.md", "title": "implementation code"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(harness_project))
         try:
             report = eng.search.debug_ranking(GOLDEN_NOTEBOOKLM_QUERY, k=10)
@@ -518,27 +542,33 @@ class TestGoldenQueryHarness:
             # Verify v3 boosts are present on workaround
             workaround_item = report["reranked_candidates"][workaround_pos]
             boosts = workaround_item.get("ranking_boosts", {})
-            assert "technical_handoff" in boosts or "workaround" in boosts or "identifier_cooccurrence" in boosts, (
-                f"No v3 technical boost applied to workaround: {list(boosts.keys())}"
-            )
+            assert (
+                "technical_handoff" in boosts
+                or "workaround" in boosts
+                or "identifier_cooccurrence" in boosts
+            ), f"No v3 technical boost applied to workaround: {list(boosts.keys())}"
         finally:
             eng.close()
 
     def test_q1_essay_id_still_ranks_decision_first(self, harness_project: Path):
         """Q1 regression: essay open-project Decision must remain #1."""
-        db_path = self._seed_db(harness_project, [
-            (
-                "essay_id_dec",
-                "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.\n"
-                "1,667 words, Indonesian master draft.",
-                {"source": "d.md", "title": "Decision: Essay_ID.md"},
-            ),
-            (
-                "noisy_command_log",
-                "Command output: " + ("essay project expertise debt indonesian master " * 100),
-                {"source": "l.md", "title": "essay search log"},
-            ),
-        ])
+        db_path = self._seed_db(
+            harness_project,
+            [
+                (
+                    "essay_id_dec",
+                    "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.\n"
+                    "1,667 words, Indonesian master draft.",
+                    {"source": "d.md", "title": "Decision: Essay_ID.md"},
+                ),
+                (
+                    "noisy_command_log",
+                    "Command output: "
+                    + ("essay project expertise debt indonesian master " * 100),
+                    {"source": "l.md", "title": "essay search log"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(harness_project))
         try:
             report = eng.search.debug_ranking(GOLDEN_ESSAY_ID_QUERY, k=5)
@@ -555,27 +585,34 @@ class TestGoldenQueryHarness:
         finally:
             eng.close()
 
-    def test_q2_indonesian_workflow_rule_still_ranks_decision_first(self, harness_project: Path):
+    def test_q2_indonesian_workflow_rule_still_ranks_decision_first(
+        self, harness_project: Path
+    ):
         """Q2 regression: Indonesian workflow Decision must remain #1."""
         rule_doc = (
             "Decision: For Indonesian essays: inspect, understand tone, propose changes. "
             "Do not modify the file unless user explicitly says to edit. "
             "'Continue working' means analyze, not write."
         )
-        db_path = self._seed_db(harness_project, [
-            (
-                "indonesian_rule",
-                rule_doc,
-                {"source": "ind.md", "title": "Indonesian essay rule"},
-            ),
-            (
-                "noisy_command_log",
-                "Command output: " + (
-                    "indonesian essay continue working analyze write modify explicit " * 100
+        db_path = self._seed_db(
+            harness_project,
+            [
+                (
+                    "indonesian_rule",
+                    rule_doc,
+                    {"source": "ind.md", "title": "Indonesian essay rule"},
                 ),
-                {"source": "l.md", "title": "indonesian log"},
-            ),
-        ])
+                (
+                    "noisy_command_log",
+                    "Command output: "
+                    + (
+                        "indonesian essay continue working analyze write modify explicit "
+                        * 100
+                    ),
+                    {"source": "l.md", "title": "indonesian log"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(harness_project))
         try:
             report = eng.search.debug_ranking(GOLDEN_INDONESIAN_QUERY, k=5)
@@ -597,19 +634,22 @@ class TestGoldenQueryHarness:
     ):
         """Preflight matched_memory should preserve technical handoff ordering."""
         db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-        _create_memory_db(db_path, [
-            (
-                "tech_handoff",
-                "Handoff: x-becoming-television GET_NOTEBOOK timeout: "
-                "pass source_ids explicitly to chat.ask",
-                {"source": "nb.md", "title": "Handoff: NotebookLM workaround"},
-            ),
-            (
-                "gen_decision",
-                "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.",
-                {"source": "d.md", "title": "Decision: Essay open project"},
-            ),
-        ])
+        _create_memory_db(
+            db_path,
+            [
+                (
+                    "tech_handoff",
+                    "Handoff: x-becoming-television GET_NOTEBOOK timeout: "
+                    "pass source_ids explicitly to chat.ask",
+                    {"source": "nb.md", "title": "Handoff: NotebookLM workaround"},
+                ),
+                (
+                    "gen_decision",
+                    "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.",
+                    {"source": "d.md", "title": "Decision: Essay open project"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(preflight_project))
         try:
             result = run_preflight(
@@ -619,7 +659,10 @@ class TestGoldenQueryHarness:
             )
 
             preflight_titles = [m.title for m in result.matched_memory]
-            preflight_ids = [(m.metadata or {}).get("memory_id") or m.id or "" for m in result.matched_memory]
+            preflight_ids = [
+                (m.metadata or {}).get("memory_id") or m.id or ""
+                for m in result.matched_memory
+            ]
 
             # Technical handoff must appear before generic decision in preflight
             handoff_idx = next(
@@ -650,8 +693,10 @@ class TestGoldenQueryHarness:
                 if "Handoff" in (m.title or ""):
                     meta = m.metadata or {}
                     if "ranking_boosts" in meta:
-                        assert "technical_handoff" in meta["ranking_boosts"] or \
-                               "identifier_cooccurrence" in meta["ranking_boosts"], (
+                        assert (
+                            "technical_handoff" in meta["ranking_boosts"]
+                            or "identifier_cooccurrence" in meta["ranking_boosts"]
+                        ), (
                             f"Preflight handoff missing v3 boosts: {meta.get('ranking_boosts', {})}"
                         )
         finally:
@@ -664,10 +709,17 @@ class TestGoldenQueryHarness:
 class TestDebugCounts:
     def test_debug_report_includes_candidate_counts(self, harness_project: Path):
         db_path = harness_project / ".oem" / ".local_vector_db" / "vectors.db"
-        _create_memory_db(db_path, [
-            ("m1", "Decision: Essay_ID.md is key.", {"source": "a.md", "title": "A"}),
-            ("m2", "Command output: essay stuff", {"source": "b.md", "title": "B"}),
-        ])
+        _create_memory_db(
+            db_path,
+            [
+                (
+                    "m1",
+                    "Decision: Essay_ID.md is key.",
+                    {"source": "a.md", "title": "A"},
+                ),
+                ("m2", "Command output: essay stuff", {"source": "b.md", "title": "B"}),
+            ],
+        )
         eng = KnowledgeEngine(str(harness_project))
         try:
             report = eng.search.debug_ranking("Essay_ID", k=5)
@@ -679,12 +731,23 @@ class TestDebugCounts:
 
     def test_debug_ranking_uses_larger_candidate_pool_than_k(self):
         targets = extract_query_targets("test query")
-        raw = [{"id": f"m{i}", "document": f"Decision: item {i}", "metadata": {"title": f"M{i}"}, "score": 1.0} for i in range(100)]
+        raw = [
+            {
+                "id": f"m{i}",
+                "document": f"Decision: item {i}",
+                "metadata": {"title": f"M{i}"},
+                "score": 1.0,
+            }
+            for i in range(100)
+        ]
         reranked = rank_search_results("test query", raw)
         report = build_ranking_debug_report(
-            query="test query", targets=targets,
-            raw_candidates=raw, reranked_candidates=reranked,
-            k=3, candidate_pool_size=100,
+            query="test query",
+            targets=targets,
+            raw_candidates=raw,
+            reranked_candidates=reranked,
+            k=3,
+            candidate_pool_size=100,
         )
         assert report["k"] == 3
         assert report["raw_candidate_count"] == 100
@@ -697,18 +760,24 @@ class TestDebugCounts:
     def test_used_fallback_flag_defaults_false(self):
         targets = extract_query_targets("test")
         report = build_ranking_debug_report(
-            query="test", targets=targets,
-            raw_candidates=[], reranked_candidates=[],
-            k=3, used_fallback=False,
+            query="test",
+            targets=targets,
+            raw_candidates=[],
+            reranked_candidates=[],
+            k=3,
+            used_fallback=False,
         )
         assert report["used_fallback"] is False
 
     def test_used_fallback_flag_true(self):
         targets = extract_query_targets("test")
         report = build_ranking_debug_report(
-            query="test", targets=targets,
-            raw_candidates=[], reranked_candidates=[],
-            k=3, used_fallback=True,
+            query="test",
+            targets=targets,
+            raw_candidates=[],
+            reranked_candidates=[],
+            k=3,
+            used_fallback=True,
         )
         assert report["used_fallback"] is True
 
@@ -719,9 +788,16 @@ class TestDebugCounts:
 class TestFailureClassification:
     def test_missing_raw_candidate_is_recall_bug(self, harness_project: Path):
         db_path = harness_project / ".oem" / ".local_vector_db" / "vectors.db"
-        _create_memory_db(db_path, [
-            ("unrelated", "Something about cooking recipes.", {"source": "c.md", "title": "Cooking"}),
-        ])
+        _create_memory_db(
+            db_path,
+            [
+                (
+                    "unrelated",
+                    "Something about cooking recipes.",
+                    {"source": "c.md", "title": "Cooking"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(harness_project))
         try:
             report = eng.search.debug_ranking(GOLDEN_ESSAY_ID_QUERY, k=5)
@@ -749,7 +825,8 @@ class TestFailureClassification:
             },
             {
                 "id": "huge_topic",
-                "document": "Command output: " + ("essay project open expertise debt " * 500),
+                "document": "Command output: "
+                + ("essay project open expertise debt " * 500),
                 "metadata": {"title": "huge log", "source": "l.md"},
                 "score": 55.0,
             },
@@ -765,23 +842,28 @@ class TestFailureClassification:
         # The important thing is raw presence and the diagnostic fields.
         raw_contains = any(c["id"] == "expected_dec" for c in candidates)
         assert raw_contains, "expected_dec must be in raw candidates"
-        assert all("memory_type" in dict(c) or True for c in reranked)  # just verify diagnostics exist
+        assert all(
+            "memory_type" in dict(c) or True for c in reranked
+        )  # just verify diagnostics exist
 
     def test_preflight_memory_order_agrees_with_search(self, preflight_project: Path):
         """Compare knowledge_search ranking vs preflight matched_memory ordering."""
         db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-        _create_memory_db(db_path, [
-            (
-                "mem_dec",
-                "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.",
-                {"source": "d.md", "title": "Decision"},
-            ),
-            (
-                "mem_log",
-                "Command output: " + ("essay project " * 100),
-                {"source": "l.md", "title": "essay log"},
-            ),
-        ])
+        _create_memory_db(
+            db_path,
+            [
+                (
+                    "mem_dec",
+                    "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.",
+                    {"source": "d.md", "title": "Decision"},
+                ),
+                (
+                    "mem_log",
+                    "Command output: " + ("essay project " * 100),
+                    {"source": "l.md", "title": "essay log"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(preflight_project))
         try:
             # Get search ranking
@@ -810,8 +892,18 @@ class TestFailureClassification:
             # Check that preflight matched_memory order agrees
             # (preflight may use different IDs; fall back to titles)
             preflight_titles = [m.title for m in result.matched_memory]
-            dec_idx = next((i for i, t in enumerate(preflight_titles) if "Decision" in (t or "")), None)
-            log_idx = next((i for i, t in enumerate(preflight_titles) if "log" in (t or "").lower()), None)
+            dec_idx = next(
+                (i for i, t in enumerate(preflight_titles) if "Decision" in (t or "")),
+                None,
+            )
+            log_idx = next(
+                (
+                    i
+                    for i, t in enumerate(preflight_titles)
+                    if "log" in (t or "").lower()
+                ),
+                None,
+            )
 
             if dec_idx is None:
                 pytest.fail(
@@ -848,9 +940,16 @@ class TestNormalSearchUnchanged:
     def test_normal_search_output_format(self, harness_project: Path):
         """Without --debug-ranking, search returns list of dicts with id/document/metadata/score."""
         db_path = harness_project / ".oem" / ".local_vector_db" / "vectors.db"
-        _create_memory_db(db_path, [
-            ("m1", "Decision: Essay_ID.md is key.", {"source": "a.md", "title": "A"}),
-        ])
+        _create_memory_db(
+            db_path,
+            [
+                (
+                    "m1",
+                    "Decision: Essay_ID.md is key.",
+                    {"source": "a.md", "title": "A"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(harness_project))
         try:
             results = eng.search.search("Essay_ID", k=3)
@@ -865,12 +964,21 @@ class TestNormalSearchUnchanged:
         finally:
             eng.close()
 
-    def test_search_without_debug_does_not_include_debug_report_structure(self, harness_project: Path):
+    def test_search_without_debug_does_not_include_debug_report_structure(
+        self, harness_project: Path
+    ):
         """Search returns list, not dict with raw_candidates etc."""
         db_path = harness_project / ".oem" / ".local_vector_db" / "vectors.db"
-        _create_memory_db(db_path, [
-            ("m1", "Decision: Essay_ID.md is key.", {"source": "a.md", "title": "A"}),
-        ])
+        _create_memory_db(
+            db_path,
+            [
+                (
+                    "m1",
+                    "Decision: Essay_ID.md is key.",
+                    {"source": "a.md", "title": "A"},
+                ),
+            ],
+        )
         eng = KnowledgeEngine(str(harness_project))
         try:
             results = eng.search.search("Essay_ID", k=3)

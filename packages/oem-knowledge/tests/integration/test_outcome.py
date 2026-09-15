@@ -61,7 +61,7 @@ def test_record_outcome_state_fallback(tmp_proj):
     state_data = {
         "session_id": "session_fall_999",
         "last_injected_concepts": ["concept_003", "concept_004"],
-        "last_injected_at": "2026-06-04T00:00:00Z"
+        "last_injected_at": "2026-06-04T00:00:00Z",
     }
     session_state_file.write_text(json.dumps(state_data), encoding="utf-8")
 
@@ -100,9 +100,15 @@ def test_record_outcome_append_only_history(tmp_proj):
     eng.init_project(tmp_proj)
 
     # Record 3 outcomes sequentially
-    eng.state.record_outcome("success", ["concept_a"], "reason 1", "session_1", tmp_proj)
-    eng.state.record_outcome("failure", ["concept_b"], "reason 2", "session_2", tmp_proj)
-    eng.state.record_outcome("abandoned", ["concept_c"], "reason 3", "session_3", tmp_proj)
+    eng.state.record_outcome(
+        "success", ["concept_a"], "reason 1", "session_1", tmp_proj
+    )
+    eng.state.record_outcome(
+        "failure", ["concept_b"], "reason 2", "session_2", tmp_proj
+    )
+    eng.state.record_outcome(
+        "abandoned", ["concept_c"], "reason 3", "session_3", tmp_proj
+    )
 
     outcomes_file = Path(tmp_proj) / OEM_DIR / "state" / "outcomes.jsonl"
     lines = outcomes_file.read_text(encoding="utf-8").splitlines()
@@ -153,16 +159,38 @@ def test_weighted_fitness_calculation(tmp_proj):
     harness = eng._resolve_harness(tmp_proj)
     registry = {
         "concept_a": {"canonical_name": "Concept A", "status": "validated"},
-        "concept_b": {"canonical_name": "Concept B", "status": "validated"}
+        "concept_b": {"canonical_name": "Concept B", "status": "validated"},
     }
-    (harness / "concept_registry.json").write_text(json.dumps(registry), encoding="utf-8")
+    (harness / "concept_registry.json").write_text(
+        json.dumps(registry), encoding="utf-8"
+    )
 
     # Record outcomes with varying goal satisfactions
-    eng.state.record_outcome("success", ["concept_a"], "reason 1", "session_1", tmp_proj, goal_satisfaction=1.0)
-    eng.state.record_outcome("failure", ["concept_a"], "reason 2", "session_2", tmp_proj, goal_satisfaction=0.5)
-    eng.state.record_outcome("success", ["concept_b"], "reason 3", "session_3", tmp_proj, goal_satisfaction=0.8)
+    eng.state.record_outcome(
+        "success",
+        ["concept_a"],
+        "reason 1",
+        "session_1",
+        tmp_proj,
+        goal_satisfaction=1.0,
+    )
+    eng.state.record_outcome(
+        "failure",
+        ["concept_a"],
+        "reason 2",
+        "session_2",
+        tmp_proj,
+        goal_satisfaction=0.5,
+    )
+    eng.state.record_outcome(
+        "success",
+        ["concept_b"],
+        "reason 3",
+        "session_3",
+        tmp_proj,
+        goal_satisfaction=0.8,
+    )
 
     fitness = eng.fitness.calculate_fitness(tmp_proj)
     assert fitness["concept_a"].fitness_score == 0.75
     assert fitness["concept_b"].fitness_score == 0.8
-

@@ -28,7 +28,9 @@ def _write_skill(path: Path, content: str) -> None:
     path.write_text(content.strip() + "\n", encoding="utf-8")
 
 
-def _project_with_agents(tmp_path: Path, agents_content: str) -> tuple[Path, KnowledgeEngine]:
+def _project_with_agents(
+    tmp_path: Path, agents_content: str
+) -> tuple[Path, KnowledgeEngine]:
     project = tmp_path / "directive-project"
     project.mkdir()
     engine = KnowledgeEngine(str(project))
@@ -53,7 +55,10 @@ def _create_memory_db(db_path: Path, rows: list[tuple[str, str, dict]]) -> None:
     )
     connection.executemany(
         "INSERT INTO chunks (id, document, metadata, embedding) VALUES (?, ?, ?, ?)",
-        [(row_id, document, json.dumps(metadata), None) for row_id, document, metadata in rows],
+        [
+            (row_id, document, json.dumps(metadata), None)
+            for row_id, document, metadata in rows
+        ],
     )
     connection.commit()
     connection.close()
@@ -67,7 +72,9 @@ def _file_snapshot(path: Path) -> tuple[bool, int | None, int | None, str | None
     return True, stat.st_size, stat.st_mtime_ns, digest
 
 
-def _tree_snapshot(root: Path) -> dict[str, tuple[bool, int | None, int | None, str | None]]:
+def _tree_snapshot(
+    root: Path,
+) -> dict[str, tuple[bool, int | None, int | None, str | None]]:
     snapshot: dict[str, tuple[bool, int | None, int | None, str | None]] = {}
     if root.exists():
         for path in sorted(item for item in root.rglob("*") if item.is_file()):
@@ -81,7 +88,10 @@ def _concept_ids_from_preflight_payload(payload: dict) -> list[str]:
         for match in payload.get(section, []):
             candidates = [match.get("id") or "", match.get("source_path") or ""]
             metadata = match.get("metadata") or {}
-            candidates.extend(str(metadata.get(key) or "") for key in ("concept_id", "source", "source_path"))
+            candidates.extend(
+                str(metadata.get(key) or "")
+                for key in ("concept_id", "source", "source_path")
+            )
             for candidate in candidates:
                 found = re.search(r"\b(concept_[A-Za-z0-9_-]+)\b", candidate)
                 if found and found.group(1) not in ids:
@@ -216,7 +226,10 @@ Prefer collision-safe materialization behavior.
             (
                 "memory_1",
                 "Document: .oem/wiki/concept_materialization.md\nSection: Materialization Collision\n\nPrefer collision-safe materialization behavior.",
-                {"source": ".oem/wiki/concept_materialization.md", "title": "Materialization Collision"},
+                {
+                    "source": ".oem/wiki/concept_materialization.md",
+                    "title": "Materialization Collision",
+                },
             ),
         ],
     )
@@ -225,7 +238,10 @@ Prefer collision-safe materialization behavior.
         {
             "version": 1,
             "files": [
-                {"rel_path": "packages/oem-knowledge/src/oem_knowledge/materialization.py", "status": "indexed"}
+                {
+                    "rel_path": "packages/oem-knowledge/src/oem_knowledge/materialization.py",
+                    "status": "indexed",
+                }
             ],
         },
     )
@@ -233,7 +249,9 @@ Prefer collision-safe materialization behavior.
 
 
 def test_preflight_noop_for_trivial_prompt(preflight_project: Path):
-    result = run_preflight("hello there", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "hello there", project=str(preflight_project), write_audit=False
+    )
 
     assert result.decision == "noop"
 
@@ -245,13 +263,32 @@ def test_preflight_records_only_matched_memory_not_all_candidates(tmp_path: Path
     engine.init_project(str(project))
     oem = project / ".oem"
     registry = {
-        "concept_001": {"canonical_name": "returned concept", "status": "validated", "confidence": 3, "evidence_count": 1},
-        "concept_002": {"canonical_name": "raw candidate only", "status": "validated", "confidence": 3, "evidence_count": 1},
-        "concept_003": {"canonical_name": "matched concept", "status": "validated", "confidence": 3, "evidence_count": 1},
+        "concept_001": {
+            "canonical_name": "returned concept",
+            "status": "validated",
+            "confidence": 3,
+            "evidence_count": 1,
+        },
+        "concept_002": {
+            "canonical_name": "raw candidate only",
+            "status": "validated",
+            "confidence": 3,
+            "evidence_count": 1,
+        },
+        "concept_003": {
+            "canonical_name": "matched concept",
+            "status": "validated",
+            "confidence": 3,
+            "evidence_count": 1,
+        },
     }
     _write_json(oem / "concept_registry.json", registry)
-    (oem / "wiki" / "concept_001.md").write_text("# Returned Concept\n\nneedle alpha", encoding="utf-8")
-    (oem / "wiki" / "concept_002.md").write_text("# Raw Candidate Only\n\nneedle beta", encoding="utf-8")
+    (oem / "wiki" / "concept_001.md").write_text(
+        "# Returned Concept\n\nneedle alpha", encoding="utf-8"
+    )
+    (oem / "wiki" / "concept_002.md").write_text(
+        "# Raw Candidate Only\n\nneedle beta", encoding="utf-8"
+    )
     _create_memory_db(
         oem / ".local_vector_db" / "vectors.db",
         [
@@ -271,10 +308,16 @@ def test_preflight_records_only_matched_memory_not_all_candidates(tmp_path: Path
 
     def capture(concept_ids, **kwargs):
         recorded.extend(concept_ids)
-        return {"status": "success", "updated": len(concept_ids), "concept_ids": list(concept_ids)}
+        return {
+            "status": "success",
+            "updated": len(concept_ids),
+            "concept_ids": list(concept_ids),
+        }
 
     with patch.object(engine.state, "record_concept_references", side_effect=capture):
-        payload = engine.preflight("needle", project=str(project), limit=1, write_audit=False)
+        payload = engine.preflight(
+            "needle", project=str(project), limit=1, write_audit=False
+        )
 
     surfaced_ids = _concept_ids_from_preflight_payload(payload)
     assert recorded == surfaced_ids
@@ -305,9 +348,13 @@ def test_preflight_suggest_for_concept_match(preflight_project: Path):
 
 
 def test_preflight_ignores_rejected_skill(preflight_project: Path):
-    result = run_preflight("legacy migration", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "legacy migration", project=str(preflight_project), write_audit=False
+    )
 
-    assert all(match.title != "Rejected Legacy Pattern" for match in result.matched_skills)
+    assert all(
+        match.title != "Rejected Legacy Pattern" for match in result.matched_skills
+    )
 
 
 def test_preflight_context_is_bounded(preflight_project: Path):
@@ -315,7 +362,13 @@ def test_preflight_context_is_bounded(preflight_project: Path):
         "CCB calendar copy for SME loans and materialization collision",
         project=str(preflight_project),
         write_audit=False,
-        budget=ContextBudget(max_context_chars=180, max_skills=3, max_concepts=3, max_memory_items=3, max_source_suggestions=3),
+        budget=ContextBudget(
+            max_context_chars=180,
+            max_skills=3,
+            max_concepts=3,
+            max_memory_items=3,
+            max_source_suggestions=3,
+        ),
     )
 
     assert len(result.context) <= 180
@@ -323,8 +376,16 @@ def test_preflight_context_is_bounded(preflight_project: Path):
 
 
 def test_preflight_result_is_deterministic(preflight_project: Path):
-    left = run_preflight("CCB calendar copy for SME loans", project=str(preflight_project), write_audit=False)
-    right = run_preflight("CCB calendar copy for SME loans", project=str(preflight_project), write_audit=False)
+    left = run_preflight(
+        "CCB calendar copy for SME loans",
+        project=str(preflight_project),
+        write_audit=False,
+    )
+    right = run_preflight(
+        "CCB calendar copy for SME loans",
+        project=str(preflight_project),
+        write_audit=False,
+    )
 
     assert left == right
 
@@ -332,7 +393,9 @@ def test_preflight_result_is_deterministic(preflight_project: Path):
 def test_preflight_uses_active_project_binding(preflight_project: Path):
     SESSION_TO_PROJECT["session-preflight"] = preflight_project.resolve()
     try:
-        result = run_preflight("CCB calendar copy", session_id="session-preflight", write_audit=False)
+        result = run_preflight(
+            "CCB calendar copy", session_id="session-preflight", write_audit=False
+        )
     finally:
         SESSION_TO_PROJECT.clear()
 
@@ -340,7 +403,9 @@ def test_preflight_uses_active_project_binding(preflight_project: Path):
     assert result.decision == "required"
 
 
-def test_preflight_never_defaults_to_oem_dev_repo(preflight_project: Path, tmp_path: Path):
+def test_preflight_never_defaults_to_oem_dev_repo(
+    preflight_project: Path, tmp_path: Path
+):
     other_project = tmp_path / "other-project"
     other_project.mkdir()
     (other_project / ".oem").mkdir()
@@ -377,7 +442,9 @@ def test_preflight_blocks_when_oem_is_missing(tmp_path: Path):
 def test_preflight_does_not_create_concepts(preflight_project: Path):
     before = _file_snapshot(preflight_project / ".oem" / "concept_registry.json")
 
-    run_preflight("CCB calendar copy", project=str(preflight_project), write_audit=False)
+    run_preflight(
+        "CCB calendar copy", project=str(preflight_project), write_audit=False
+    )
 
     after = _file_snapshot(preflight_project / ".oem" / "concept_registry.json")
     assert before == after
@@ -387,25 +454,39 @@ def test_preflight_does_not_write_reflection_events(preflight_project: Path):
     events_file = preflight_project / ".oem" / "events.jsonl"
     runtime_file = preflight_project / ".oem" / "runtime_events.jsonl"
     outcomes_file = preflight_project / ".oem" / "outcomes.jsonl"
-    before = (_file_snapshot(events_file), _file_snapshot(runtime_file), _file_snapshot(outcomes_file))
+    before = (
+        _file_snapshot(events_file),
+        _file_snapshot(runtime_file),
+        _file_snapshot(outcomes_file),
+    )
 
-    run_preflight("CCB calendar copy", project=str(preflight_project), write_audit=False)
+    run_preflight(
+        "CCB calendar copy", project=str(preflight_project), write_audit=False
+    )
 
-    after = (_file_snapshot(events_file), _file_snapshot(runtime_file), _file_snapshot(outcomes_file))
+    after = (
+        _file_snapshot(events_file),
+        _file_snapshot(runtime_file),
+        _file_snapshot(outcomes_file),
+    )
     assert before == after
 
 
 def test_preflight_does_not_materialize_wiki(preflight_project: Path):
     before = _tree_snapshot(preflight_project / ".oem" / "wiki")
 
-    run_preflight("CCB calendar copy", project=str(preflight_project), write_audit=False)
+    run_preflight(
+        "CCB calendar copy", project=str(preflight_project), write_audit=False
+    )
 
     after = _tree_snapshot(preflight_project / ".oem" / "wiki")
     assert before == after
 
 
 def test_preflight_audit_log_is_written_when_enabled(preflight_project: Path):
-    result = run_preflight("CCB calendar copy", project=str(preflight_project), write_audit=True)
+    result = run_preflight(
+        "CCB calendar copy", project=str(preflight_project), write_audit=True
+    )
     audit_path = preflight_project / ".oem" / "preflight" / "preflight_events.jsonl"
 
     assert result.decision == "required"
@@ -426,7 +507,9 @@ def test_preflight_memory_index_is_opened_strictly_read_only(preflight_project: 
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     before = _file_snapshot(db_path)
 
-    run_preflight("materialization collision", project=str(preflight_project), write_audit=False)
+    run_preflight(
+        "materialization collision", project=str(preflight_project), write_audit=False
+    )
 
     after = _file_snapshot(db_path)
     assert before == after
@@ -436,17 +519,26 @@ def test_preflight_memory_index_missing_warns_and_continues(preflight_project: P
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     db_path.unlink()
 
-    result = run_preflight("materialization collision", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "materialization collision", project=str(preflight_project), write_audit=False
+    )
 
     assert result.decision == "suggest"
     assert any("Memory index unavailable" in warning for warning in result.warnings)
 
 
 def test_preflight_audit_failure_does_not_change_decision(preflight_project: Path):
-    baseline = run_preflight("CCB calendar copy", project=str(preflight_project), write_audit=False)
+    baseline = run_preflight(
+        "CCB calendar copy", project=str(preflight_project), write_audit=False
+    )
 
-    with patch("oem_knowledge.preflight.router.write_audit_event", side_effect=OSError("disk full")):
-        result = run_preflight("CCB calendar copy", project=str(preflight_project), write_audit=True)
+    with patch(
+        "oem_knowledge.preflight.router.write_audit_event",
+        side_effect=OSError("disk full"),
+    ):
+        result = run_preflight(
+            "CCB calendar copy", project=str(preflight_project), write_audit=True
+        )
 
     assert result.decision == baseline.decision
     assert result.context == baseline.context
@@ -454,9 +546,13 @@ def test_preflight_audit_failure_does_not_change_decision(preflight_project: Pat
 
 
 def test_preflight_parses_legacy_skill_without_frontmatter(preflight_project: Path):
-    result = run_preflight("production bug", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "production bug", project=str(preflight_project), write_audit=False
+    )
 
-    assert any(match.title == "Characterization Workflow" for match in result.matched_skills)
+    assert any(
+        match.title == "Characterization Workflow" for match in result.matched_skills
+    )
 
 
 def test_preflight_no_mutation_snapshot_allows_only_audit_log(preflight_project: Path):
@@ -480,10 +576,14 @@ def test_preflight_no_mutation_snapshot_allows_only_audit_log(preflight_project:
     after_dirs = {str(path): _tree_snapshot(path) for path in tracked_dirs}
     assert before_files == after_files
     assert before_dirs == after_dirs
-    assert (preflight_project / ".oem" / "preflight" / "preflight_events.jsonl").exists()
+    assert (
+        preflight_project / ".oem" / "preflight" / "preflight_events.jsonl"
+    ).exists()
 
 
-def test_preflight_continuation_prompt_returns_required_with_active_work(preflight_project: Path):
+def test_preflight_continuation_prompt_returns_required_with_active_work(
+    preflight_project: Path,
+):
     state_dir = preflight_project / ".oem" / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
     _write_json(
@@ -491,14 +591,22 @@ def test_preflight_continuation_prompt_returns_required_with_active_work(preflig
         [{"content": "Implement active-work resolver", "status": "in_progress"}],
     )
 
-    result = run_preflight("continue working on the project", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "continue working on the project",
+        project=str(preflight_project),
+        write_audit=False,
+    )
 
     assert result.decision == "required"
     assert "active work detected" in result.reason
 
 
-def test_preflight_continuation_noop_without_any_active_work_signal(preflight_project: Path):
-    result = run_preflight("continue", project=str(preflight_project), write_audit=False)
+def test_preflight_continuation_noop_without_any_active_work_signal(
+    preflight_project: Path,
+):
+    result = run_preflight(
+        "continue", project=str(preflight_project), write_audit=False
+    )
 
     # No active work files exist in the fixture, so it should be noop
     assert result.decision == "noop"
@@ -513,30 +621,48 @@ def test_preflight_continuation_contradiction_adds_warning(preflight_project: Pa
     )
     runtime_dir = preflight_project / ".oem" / ".runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "context.md").write_text("Active project: /project/alpha\n", encoding="utf-8")
-    (state_dir / "session-handoff.md").write_text("Project: /project/beta\n", encoding="utf-8")
+    (runtime_dir / "context.md").write_text(
+        "Active project: /project/alpha\n", encoding="utf-8"
+    )
+    (state_dir / "session-handoff.md").write_text(
+        "Project: /project/beta\n", encoding="utf-8"
+    )
 
-    result = run_preflight("continue where I left off", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "continue where I left off", project=str(preflight_project), write_audit=False
+    )
 
     assert any("Active-work contradiction" in w for w in result.warnings)
 
 
 def test_preflight_memory_match_affects_decision(preflight_project: Path):
-    result = run_preflight("materialization collision behavior", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "materialization collision behavior",
+        project=str(preflight_project),
+        write_audit=False,
+    )
 
     assert result.decision == "suggest"
     assert any(m.title == "Materialization Collision" for m in result.matched_memory)
 
 
-def test_preflight_noop_for_trivial_continuation_without_active_work(preflight_project: Path):
-    result = run_preflight("continue", project=str(preflight_project), write_audit=False)
+def test_preflight_noop_for_trivial_continuation_without_active_work(
+    preflight_project: Path,
+):
+    result = run_preflight(
+        "continue", project=str(preflight_project), write_audit=False
+    )
 
     assert result.decision in ("noop", "suggest")
 
 
-def test_preflight_frontmatter_beyond_16000_chars_does_not_warn(preflight_project: Path):
+def test_preflight_frontmatter_beyond_16000_chars_does_not_warn(
+    preflight_project: Path,
+):
     wiki_concept = preflight_project / ".oem" / "wiki" / "concept_large.md"
-    long_ids = "source_event_ids:\n  - " + "\n  - ".join([f"ev_{i}" for i in range(2000)])
+    long_ids = "source_event_ids:\n  - " + "\n  - ".join(
+        [f"ev_{i}" for i in range(2000)]
+    )
     content = f"""---
 concept_id: concept_large
 title: Large Concept
@@ -550,7 +676,9 @@ Body content.
 """
     wiki_concept.write_text(content, encoding="utf-8")
 
-    result = run_preflight("large concept", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "large concept", project=str(preflight_project), write_audit=False
+    )
 
     frontmatter_warnings = [w for w in result.warnings if "frontmatter" in w.lower()]
     assert len(frontmatter_warnings) == 0
@@ -569,13 +697,16 @@ def _add_memory_rows(db_path: Path, rows: list[tuple[str, str, dict]]) -> None:
 
 def test_preflight_decision_memory_triggers_required(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_decision_1",
-            "Decision: Essay_ID.md is the open project.\n1,667 words, Indonesian master draft.",
-            {"source": ".oem/memory/decision.md", "title": "Decision: Essay_ID.md"},
-        ),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_decision_1",
+                "Decision: Essay_ID.md is the open project.\n1,667 words, Indonesian master draft.",
+                {"source": ".oem/memory/decision.md", "title": "Decision: Essay_ID.md"},
+            ),
+        ],
+    )
     result = run_preflight(
         "Essay_ID.md is the open project",
         project=str(preflight_project),
@@ -587,13 +718,16 @@ def test_preflight_decision_memory_triggers_required(preflight_project: Path):
 
 def test_preflight_failure_memory_triggers_suggest(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_failure_1",
-            "Failure: I treated Essay_ID.md as raw material to overwrite instead of inspecting tone first.",
-            {"source": ".oem/memory/failure.md", "title": "Failure: overwrite"},
-        ),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_failure_1",
+                "Failure: I treated Essay_ID.md as raw material to overwrite instead of inspecting tone first.",
+                {"source": ".oem/memory/failure.md", "title": "Failure: overwrite"},
+            ),
+        ],
+    )
     result = run_preflight(
         "Essay_ID.md overwrite tone",
         project=str(preflight_project),
@@ -605,14 +739,17 @@ def test_preflight_failure_memory_triggers_suggest(preflight_project: Path):
 
 def test_preflight_aggregate_memory_triggers_suggest(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            f"mem_obs_{i}",
-            f"Observation: Essay_ID.md reference chunk {i} about Indonesian expertise debt essay and personal tone.",
-            {"source": ".oem/memory/obs.md", "title": f"Observation {i}"},
-        )
-        for i in range(5)
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                f"mem_obs_{i}",
+                f"Observation: Essay_ID.md reference chunk {i} about Indonesian expertise debt essay and personal tone.",
+                {"source": ".oem/memory/obs.md", "title": f"Observation {i}"},
+            )
+            for i in range(5)
+        ],
+    )
     result = run_preflight(
         "Indonesian expertise debt essay",
         project=str(preflight_project),
@@ -624,13 +761,16 @@ def test_preflight_aggregate_memory_triggers_suggest(preflight_project: Path):
 
 def test_preflight_observation_memory_alone_stays_noop(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_obs_single",
-            "Observation: Some random observation about something unrelated to the query.",
-            {"source": ".oem/memory/obs.md", "title": "Observation unrelated"},
-        ),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_obs_single",
+                "Observation: Some random observation about something unrelated to the query.",
+                {"source": ".oem/memory/obs.md", "title": "Observation unrelated"},
+            ),
+        ],
+    )
     result = run_preflight(
         "hello there",
         project=str(preflight_project),
@@ -639,15 +779,20 @@ def test_preflight_observation_memory_alone_stays_noop(preflight_project: Path):
     assert result.decision == "noop"
 
 
-def test_preflight_memory_decision_consistent_across_audit_modes(preflight_project: Path):
+def test_preflight_memory_decision_consistent_across_audit_modes(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_decision_audit",
-            "Decision: Essay_ID.md is the open project.\nIndonesian master draft, personal conversational tone.",
-            {"source": ".oem/memory/decision.md", "title": "Decision: Essay_ID.md"},
-        ),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_decision_audit",
+                "Decision: Essay_ID.md is the open project.\nIndonesian master draft, personal conversational tone.",
+                {"source": ".oem/memory/decision.md", "title": "Decision: Essay_ID.md"},
+            ),
+        ],
+    )
     with_audit = run_preflight(
         "Essay_ID.md open project",
         project=str(preflight_project),
@@ -662,7 +807,9 @@ def test_preflight_memory_decision_consistent_across_audit_modes(preflight_proje
     assert with_audit.reason == without_audit.reason
 
 
-def test_preflight_low_confidence_handoff_conflict_does_not_become_required(preflight_project: Path):
+def test_preflight_low_confidence_handoff_conflict_does_not_become_required(
+    preflight_project: Path,
+):
     runtime_dir = preflight_project / ".oem" / ".runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     (runtime_dir / "context.md").write_text(
@@ -677,12 +824,16 @@ def test_preflight_low_confidence_handoff_conflict_does_not_become_required(pref
         encoding="utf-8",
     )
 
-    result = run_preflight("hello there", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "hello there", project=str(preflight_project), write_audit=False
+    )
     assert result.decision != "required"
     assert result.decision in ("noop", "suggest")
 
 
-def test_preflight_no_warning_for_valid_concept_with_body_separators(preflight_project: Path):
+def test_preflight_no_warning_for_valid_concept_with_body_separators(
+    preflight_project: Path,
+):
     concept_path = preflight_project / ".oem" / "wiki" / "concept_test.md"
     concept_path.write_text(
         """---
@@ -707,7 +858,9 @@ Full extracted text here...
         encoding="utf-8",
     )
 
-    result = run_preflight("concept test", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "concept test", project=str(preflight_project), write_audit=False
+    )
 
     frontmatter_warnings = [w for w in result.warnings if "frontmatter" in w.lower()]
     assert len(frontmatter_warnings) == 0
@@ -725,7 +878,9 @@ status: validated
         encoding="utf-8",
     )
 
-    result = run_preflight("concept bad", project=str(preflight_project), write_audit=False)
+    result = run_preflight(
+        "concept bad", project=str(preflight_project), write_audit=False
+    )
 
     frontmatter_warnings = [w for w in result.warnings if "frontmatter" in w.lower()]
     assert len(frontmatter_warnings) >= 1
@@ -736,15 +891,20 @@ status: validated
 # ---------------------------------------------------------------------------
 
 
-def test_preflight_exact_task_with_target_file_decision_never_noop(preflight_project: Path):
+def test_preflight_exact_task_with_target_file_decision_never_noop(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_dec_essay",
-            "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.\nIndonesian master draft, personal conversational tone.",
-            {"source": ".oem/memory/decision.md", "title": "Decision: Essay_ID.md"},
-        ),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_dec_essay",
+                "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.\nIndonesian master draft, personal conversational tone.",
+                {"source": ".oem/memory/decision.md", "title": "Decision: Essay_ID.md"},
+            ),
+        ],
+    )
     result = run_preflight(
         "continue working on Essay_ID.md, the Indonesian expertise debt essay, polish typos and tighten prose",
         project=str(preflight_project),
@@ -756,13 +916,19 @@ def test_preflight_exact_task_with_target_file_decision_never_noop(preflight_pro
 
 def test_preflight_exact_task_with_failure_chunk_never_noop(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_fail_essay",
-            "Failure: I treated Essay_ID.md as raw material to overwrite instead of inspecting tone first.",
-            {"source": ".oem/memory/failure.md", "title": "Failure: overwrite Essay_ID.md"},
-        ),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_fail_essay",
+                "Failure: I treated Essay_ID.md as raw material to overwrite instead of inspecting tone first.",
+                {
+                    "source": ".oem/memory/failure.md",
+                    "title": "Failure: overwrite Essay_ID.md",
+                },
+            ),
+        ],
+    )
     result = run_preflight(
         "Essay_ID.md overwrite tone",
         project=str(preflight_project),
@@ -773,13 +939,16 @@ def test_preflight_exact_task_with_failure_chunk_never_noop(preflight_project: P
 
 def test_preflight_noop_only_when_no_relevant_memory(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_obs_unrelated",
-            "Observation: Something about a completely different topic.",
-            {"source": ".oem/memory/obs.md", "title": "Observation: unrelated"},
-        ),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_obs_unrelated",
+                "Observation: Something about a completely different topic.",
+                {"source": ".oem/memory/obs.md", "title": "Observation: unrelated"},
+            ),
+        ],
+    )
     result = run_preflight(
         "hello there",
         project=str(preflight_project),
@@ -793,7 +962,9 @@ def test_preflight_noop_only_when_no_relevant_memory(preflight_project: Path):
 # ---------------------------------------------------------------------------
 
 
-def test_preflight_current_project_uses_active_project_resolver(preflight_project: Path):
+def test_preflight_current_project_uses_active_project_resolver(
+    preflight_project: Path,
+):
     # Seed handoff with a known project
     handoff_dir = preflight_project / ".oem"
     (handoff_dir / "session-handoff.md").write_text(
@@ -811,19 +982,22 @@ def test_preflight_current_project_uses_active_project_resolver(preflight_projec
     assert result.active_project is not None
     assert result.active_project.get("latest_project") is not None
     # New reason uses active_work_resolved (old name allowed only as alias per spec)
-    assert "active_work_resolved" in (result.reason or "") or "active_project" in (result.reason or "")
+    assert "active_work_resolved" in (result.reason or "") or "active_project" in (
+        result.reason or ""
+    )
 
 
 def test_preflight_current_project_conflict_returns_suggest(preflight_project: Path):
     handoff_dir = preflight_project / ".oem"
     (handoff_dir / "session-handoff.md").write_text(
-        "# Current Project State\n"
-        "- Project: 2_Essay/expertise-debt/Essay_ID.md\n",
+        "# Current Project State\n- Project: 2_Essay/expertise-debt/Essay_ID.md\n",
         encoding="utf-8",
     )
     runtime_dir = preflight_project / ".oem" / ".runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "context.md").write_text("Project: /other/project\n", encoding="utf-8")
+    (runtime_dir / "context.md").write_text(
+        "Project: /other/project\n", encoding="utf-8"
+    )
 
     result = run_preflight(
         "continue working on the current project",
@@ -835,7 +1009,9 @@ def test_preflight_current_project_conflict_returns_suggest(preflight_project: P
     assert len(conflict_warnings) >= 1
 
 
-def test_preflight_review_current_health_not_required_from_current_directive(tmp_path: Path):
+def test_preflight_review_current_health_not_required_from_current_directive(
+    tmp_path: Path,
+):
     project, engine = _project_with_agents(
         tmp_path,
         """
@@ -859,7 +1035,10 @@ def test_preflight_langgraph_storm_prompt_can_match_langgraph_directive(tmp_path
         """,
     )
 
-    result = engine.preflight("continue LangGraph STORM research pipeline implementation", project=str(project))
+    result = engine.preflight(
+        "continue LangGraph STORM research pipeline implementation",
+        project=str(project),
+    )
 
     assert result["decision"] == "required"
     directive = result["matched_directives"][0]
@@ -868,7 +1047,9 @@ def test_preflight_langgraph_storm_prompt_can_match_langgraph_directive(tmp_path
     assert directive["can_force_required"] is True
 
 
-def test_preflight_generic_current_project_reason_not_overridden_by_directive(tmp_path: Path):
+def test_preflight_generic_current_project_reason_not_overridden_by_directive(
+    tmp_path: Path,
+):
     project, engine = _project_with_agents(
         tmp_path,
         """
@@ -876,13 +1057,20 @@ def test_preflight_generic_current_project_reason_not_overridden_by_directive(tm
         - MUST inspect current project context.
         """,
     )
-    _write_json(project / ".oem" / "session-handoff.json", {"active_topic": "Inbox cleanup"})
+    _write_json(
+        project / ".oem" / "session-handoff.json", {"active_topic": "Inbox cleanup"}
+    )
 
-    result = engine.preflight("continue working on the current project", project=str(project))
+    result = engine.preflight(
+        "continue working on the current project", project=str(project)
+    )
 
     assert result["decision"] == "suggest"
     assert result["reason"] == "active_work_resolved"
-    assert not any(d["match_class"] == "generic_lexical_match" for d in result["matched_directives"])
+    assert not any(
+        d["match_class"] == "generic_lexical_match"
+        for d in result["matched_directives"]
+    )
     assert not any(d["can_force_required"] for d in result["matched_directives"])
 
 
@@ -900,7 +1088,9 @@ def test_preflight_output_includes_directive_match_class(tmp_path: Path):
     assert len(result["matched_directives"]) == 0
 
 
-def test_preflight_review_current_oem_health_does_not_trigger_unrelated_required_directives(tmp_path: Path):
+def test_preflight_review_current_oem_health_does_not_trigger_unrelated_required_directives(
+    tmp_path: Path,
+):
     project, engine = _project_with_agents(
         tmp_path,
         """
@@ -915,7 +1105,10 @@ def test_preflight_review_current_oem_health_does_not_trigger_unrelated_required
     result = engine.preflight("review current OEM health", project=str(project))
 
     assert result["decision"] != "required"
-    assert result["reason_detail"] != "critical directive matched: Current Content-Machine Contract"
+    assert (
+        result["reason_detail"]
+        != "critical directive matched: Current Content-Machine Contract"
+    )
     titles = [d["title"] for d in result["matched_directives"]]
     assert "Current Content-Machine Contract" not in titles
     assert "LangGraph STORM Research Pipeline" not in titles
@@ -926,15 +1119,15 @@ def test_preflight_review_current_oem_health_does_not_trigger_unrelated_required
 # ---------------------------------------------------------------------------
 
 
-def test_preflight_directive_title_generic_token_overlap_downgraded(preflight_project: Path):
+def test_preflight_directive_title_generic_token_overlap_downgraded(
+    preflight_project: Path,
+):
     from oem_knowledge.instructions.matcher import _title_overlap_is_generic
 
     assert _title_overlap_is_generic(
         "Current Content-Machine Contract", "continue working on the current project"
     )
-    assert not _title_overlap_is_generic(
-        "Deployment Rules", "deploy the new feature"
-    )
+    assert not _title_overlap_is_generic("Deployment Rules", "deploy the new feature")
 
 
 def test_preflight_semantically_irrelevant_critical_directive_does_not_force_required(
@@ -967,8 +1160,7 @@ def test_preflight_semantically_irrelevant_critical_directive_does_not_force_req
     # handoff and context define a current project
     handoff_dir = preflight_project / ".oem"
     (handoff_dir / "session-handoff.md").write_text(
-        "# Current Project State\n"
-        "- Project: 2_Essay/expertise-debt/Essay_ID.md\n",
+        "# Current Project State\n- Project: 2_Essay/expertise-debt/Essay_ID.md\n",
         encoding="utf-8",
     )
 
@@ -988,31 +1180,39 @@ def test_preflight_semantically_irrelevant_critical_directive_does_not_force_req
 
 def test_preflight_matched_memory_summary_present(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_dec_essay",
-            "Decision: Essay_ID.md is the open project.\nIndonesian master draft.",
-            {"source": ".oem/memory/decision.md", "title": "Decision: Essay_ID.md"},
-        ),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_dec_essay",
+                "Decision: Essay_ID.md is the open project.\nIndonesian master draft.",
+                {"source": ".oem/memory/decision.md", "title": "Decision: Essay_ID.md"},
+            ),
+        ],
+    )
     result = run_preflight(
         "continue working on Essay_ID.md, polish prose",
         project=str(preflight_project),
         write_audit=False,
     )
     assert len(result.matched_memory_summary) >= 1
-    assert any(d["relevance"] in ("strong", "medium") for d in result.matched_memory_summary)
+    assert any(
+        d["relevance"] in ("strong", "medium") for d in result.matched_memory_summary
+    )
 
 
 def test_preflight_supporting_reasons_includes_relevant_info(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_dec_essay",
-            "Decision: Essay_ID.md is the open project.\nIndonesian master draft.",
-            {"source": ".oem/memory/decision.md", "title": "Decision: Essay_ID.md"},
-        ),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_dec_essay",
+                "Decision: Essay_ID.md is the open project.\nIndonesian master draft.",
+                {"source": ".oem/memory/decision.md", "title": "Decision: Essay_ID.md"},
+            ),
+        ],
+    )
     result = run_preflight(
         "continue working on Essay_ID.md, polish prose",
         project=str(preflight_project),
@@ -1024,8 +1224,12 @@ def test_preflight_supporting_reasons_includes_relevant_info(preflight_project: 
 
 def test_preflight_result_json_serializable(preflight_project: Path):
     import json
-    result = run_preflight("hello there", project=str(preflight_project), write_audit=False)
+
+    result = run_preflight(
+        "hello there", project=str(preflight_project), write_audit=False
+    )
     from oem_knowledge.preflight.normalize import normalize_preflight_result
+
     payload = normalize_preflight_result(result)
     # Verify backward compatible
     assert "decision" in payload
@@ -1041,29 +1245,42 @@ def test_preflight_result_json_serializable(preflight_project: Path):
 
 def test_build_audit_event_includes_rejection_telemetry(preflight_project: Path):
     from oem_knowledge.preflight.audit import build_audit_event
+
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "Some random notes about split memory warning."
-    _add_memory_rows(db_path, [
-        ("mem_weak_id", content, {"source": "notes.md", "title": "Random Notes"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_weak_id", content, {"source": "notes.md", "title": "Random Notes"}),
+        ],
+    )
     result = run_preflight(
         "Check split memory warning",
         project=str(preflight_project),
         write_audit=False,
     )
-    
+
     event = build_audit_event(result)
     assert event.get("rejected_memory_count", 0) >= 1
     assert "weak_topic_only" in event.get("rejection_reasons", {})
     assert event["rejection_reasons"]["weak_topic_only"] >= 1
 
 
-def test_preflight_retrieves_indonesian_essay_workflow_rule_before_acting(preflight_project: Path):
+def test_preflight_retrieves_indonesian_essay_workflow_rule_before_acting(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     rule = "Decision: For Indonesian essays: inspect, understand tone, propose changes. Do not modify the file unless user explicitly says to edit. Continue working means analyze, not write."
-    _add_memory_rows(db_path, [
-        ("mem_rule_id", rule, {"source": ".oem/m.md", "title": "Indonesian essay rule"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_rule_id",
+                rule,
+                {"source": ".oem/m.md", "title": "Indonesian essay rule"},
+            ),
+        ],
+    )
     result = run_preflight(
         "For Indonesian essays continue working means analyze not write do not modify file unless explicit",
         project=str(preflight_project),
@@ -1073,18 +1290,34 @@ def test_preflight_retrieves_indonesian_essay_workflow_rule_before_acting(prefli
     assert result.decision != "noop"
     assert result.matched_memory, "expected matched memory"
     top = result.matched_memory[0]
-    assert top.metadata.get("memory_type") in ("decision", "observation")  # decision preferred
+    assert top.metadata.get("memory_type") in (
+        "decision",
+        "observation",
+    )  # decision preferred
     # Rank #1 check via score ordering
     scores = [m.score for m in result.matched_memory]
     assert scores[0] == max(scores)
 
 
-def test_preflight_matched_memory_does_not_put_command_log_above_exact_decision(preflight_project: Path):
+def test_preflight_matched_memory_does_not_put_command_log_above_exact_decision(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        ("mem_log", "Command output: " + ("essay project " * 100), {"source": "l.md", "title": "log"}),
-        ("mem_dec", "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.", {"source": "d.md", "title": "Decision"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_log",
+                "Command output: " + ("essay project " * 100),
+                {"source": "l.md", "title": "log"},
+            ),
+            (
+                "mem_dec",
+                "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project.",
+                {"source": "d.md", "title": "Decision"},
+            ),
+        ],
+    )
     result = run_preflight(
         "2_Essay/expertise-debt/Essay_ID.md is the open project",
         project=str(preflight_project),
@@ -1093,7 +1326,9 @@ def test_preflight_matched_memory_does_not_put_command_log_above_exact_decision(
     titles = [m.title for m in result.matched_memory]
     # Decision must be first or only high-value result
     dec_idx = next((i for i, t in enumerate(titles) if "Decision" in (t or "")), None)
-    log_idx = next((i for i, t in enumerate(titles) if "log" in (t or "").lower()), None)
+    log_idx = next(
+        (i for i, t in enumerate(titles) if "log" in (t or "").lower()), None
+    )
     assert dec_idx is not None
     if log_idx is not None:
         assert dec_idx < log_idx
@@ -1101,17 +1336,28 @@ def test_preflight_matched_memory_does_not_put_command_log_above_exact_decision(
 
 def test_preflight_memory_ranking_not_double_applied(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        ("m1", "Decision: Essay_ID.md is the open project", {"source": "d.md", "title": "D"}),
-    ])
-    result = run_preflight("Essay_ID.md open project", project=str(preflight_project), write_audit=False)
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "m1",
+                "Decision: Essay_ID.md is the open project",
+                {"source": "d.md", "title": "D"},
+            ),
+        ],
+    )
+    result = run_preflight(
+        "Essay_ID.md open project", project=str(preflight_project), write_audit=False
+    )
     # Ensure diagnostics are present exactly once from the ranker
     assert result.matched_memory
     meta = result.matched_memory[0].metadata or {}
     assert "ranking_boosts" in meta
     assert "ranking_reason" in meta
     # Calling preflight again must produce identical top diagnostics (no double application)
-    result2 = run_preflight("Essay_ID.md open project", project=str(preflight_project), write_audit=False)
+    result2 = run_preflight(
+        "Essay_ID.md open project", project=str(preflight_project), write_audit=False
+    )
     meta2 = result2.matched_memory[0].metadata or {}
     assert meta.get("final_score") == meta2.get("final_score")
 
@@ -1130,7 +1376,9 @@ def test_preflight_continue_current_project_no_the_directives(tmp_path: Path):
         """,
     )
 
-    result = engine.preflight("continue working on the current project", project=str(project))
+    result = engine.preflight(
+        "continue working on the current project", project=str(project)
+    )
 
     assert len(result["matched_directives"]) == 0
     for md in result["matched_directives"]:
@@ -1147,7 +1395,9 @@ def test_preflight_fix_story_page_no_the_directives(tmp_path: Path):
         """,
     )
 
-    result = engine.preflight("fix the story page responsive layout", project=str(project))
+    result = engine.preflight(
+        "fix the story page responsive layout", project=str(project)
+    )
 
     for md in result["matched_directives"]:
         assert "the" not in md.get("reason", "")
@@ -1168,7 +1418,9 @@ def test_preflight_review_current_oem_health_no_stopword_directives(tmp_path: Pa
     assert len(result["matched_directives"]) == 0
 
 
-def test_preflight_review_current_oem_health_no_unrelated_required_directive(tmp_path: Path):
+def test_preflight_review_current_oem_health_no_unrelated_required_directive(
+    tmp_path: Path,
+):
     project, engine = _project_with_agents(
         tmp_path,
         """
@@ -1188,7 +1440,9 @@ def test_preflight_review_current_oem_health_no_unrelated_required_directive(tmp
     assert "LangGraph STORM Research Pipeline" not in titles
 
 
-def test_preflight_current_content_machine_contract_not_triggered_by_current_only(tmp_path: Path):
+def test_preflight_current_content_machine_contract_not_triggered_by_current_only(
+    tmp_path: Path,
+):
     project, engine = _project_with_agents(
         tmp_path,
         """
@@ -1203,7 +1457,9 @@ def test_preflight_current_content_machine_contract_not_triggered_by_current_onl
     assert result["decision"] != "required"
 
 
-def test_preflight_continue_current_project_directive_count_below_threshold(tmp_path: Path):
+def test_preflight_continue_current_project_directive_count_below_threshold(
+    tmp_path: Path,
+):
     project, engine = _project_with_agents(
         tmp_path,
         """
@@ -1215,7 +1471,9 @@ def test_preflight_continue_current_project_directive_count_below_threshold(tmp_
         """,
     )
 
-    result = engine.preflight("continue working on the current project", project=str(project))
+    result = engine.preflight(
+        "continue working on the current project", project=str(project)
+    )
 
     assert len(result["matched_directives"]) <= 2
 
@@ -1232,12 +1490,16 @@ def test_preflight_fix_story_page_directive_count_below_threshold(tmp_path: Path
         """,
     )
 
-    result = engine.preflight("fix the story page responsive layout", project=str(project))
+    result = engine.preflight(
+        "fix the story page responsive layout", project=str(project)
+    )
 
     assert len(result["matched_directives"]) <= 2
 
 
-def test_preflight_review_current_oem_health_directive_count_below_threshold(tmp_path: Path):
+def test_preflight_review_current_oem_health_directive_count_below_threshold(
+    tmp_path: Path,
+):
     project, engine = _project_with_agents(
         tmp_path,
         """
@@ -1272,13 +1534,12 @@ def test_preflight_active_work_sources_include_md_fields(tmp_path: Path):
     _write_json(oem / "source_manifest.json", {"version": 1, "files": []})
     (oem / "session-handoff.md").write_text(
         "# Session Handoff\n\nPrimary objective: x-becoming-television\n",
-        encoding="utf-8"
+        encoding="utf-8",
     )
     rt = oem / ".runtime"
     rt.mkdir(parents=True)
     (rt / "context.md").write_text(
-        "Active project: 2_Essay/expertise-debt/Essay_ID.md\n",
-        encoding="utf-8"
+        "Active project: 2_Essay/expertise-debt/Essay_ID.md\n", encoding="utf-8"
     )
     result = run_preflight(
         "continue working on the current project",
@@ -1294,12 +1555,21 @@ def test_preflight_active_work_sources_include_md_fields(tmp_path: Path):
     assert sources["runtime_context_md"]["fields"] != {}
 
 
-def test_preflight_fix_story_page_layout_no_false_suggest_from_essay_memory(preflight_project: Path):
+def test_preflight_fix_story_page_layout_no_false_suggest_from_essay_memory(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     rule = "Decision: For Indonesian essays: inspect, understand tone, propose changes. Do not modify the file unless user explicitly says to edit. Continue working means analyze, not write."
-    _add_memory_rows(db_path, [
-        ("mem_rule_id", rule, {"source": ".oem/m.md", "title": "Indonesian essay rule"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_rule_id",
+                rule,
+                {"source": ".oem/m.md", "title": "Indonesian essay rule"},
+            ),
+        ],
+    )
     result = run_preflight(
         "fix the story page responsive layout",
         project=str(preflight_project),
@@ -1310,12 +1580,21 @@ def test_preflight_fix_story_page_layout_no_false_suggest_from_essay_memory(pref
     assert len(result.matched_memory) == 0
 
 
-def test_preflight_context_excludes_stopword_only_memory_matches(preflight_project: Path):
+def test_preflight_context_excludes_stopword_only_memory_matches(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     rule = "Observation: Some rule about the essay context"
-    _add_memory_rows(db_path, [
-        ("mem_id", rule, {"source": "m.md", "title": "Random title with stopword the"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_id",
+                rule,
+                {"source": "m.md", "title": "Random title with stopword the"},
+            ),
+        ],
+    )
     result = run_preflight(
         "the",
         project=str(preflight_project),
@@ -1328,9 +1607,12 @@ def test_preflight_context_excludes_stopword_only_memory_matches(preflight_proje
 def test_low_base_score_exact_decision_not_filtered_as_weak(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     rule = "Decision: Exact workflow match info"
-    _add_memory_rows(db_path, [
-        ("mem_id", rule, {"source": "m.md", "title": "Workflow match"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_id", rule, {"source": "m.md", "title": "Workflow match"}),
+        ],
+    )
     result = run_preflight(
         "Workflow match",
         project=str(preflight_project),
@@ -1339,15 +1621,20 @@ def test_low_base_score_exact_decision_not_filtered_as_weak(preflight_project: P
     assert any(m.title == "Workflow match" for m in result.matched_memory)
 
 
-def test_preflight_weak_memory_filtered_results_do_not_drive_suggest(preflight_project: Path):
+def test_preflight_weak_memory_filtered_results_do_not_drive_suggest(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_id",
-            "Observation: the current task review page layout",
-            {"source": "m.md", "title": "Observation title"},
-        )
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_id",
+                "Observation: the current task review page layout",
+                {"source": "m.md", "title": "Observation title"},
+            )
+        ],
+    )
     result = run_preflight(
         "continue current task",
         project=str(preflight_project),
@@ -1357,15 +1644,20 @@ def test_preflight_weak_memory_filtered_results_do_not_drive_suggest(preflight_p
     assert result.reason == "no_relevant_oem_context"
 
 
-def test_preflight_active_work_conflict_can_still_suggest_after_weak_memory_filtered(preflight_project: Path):
+def test_preflight_active_work_conflict_can_still_suggest_after_weak_memory_filtered(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    _add_memory_rows(db_path, [
-        (
-            "mem_id",
-            "Observation: continue working on review layout",
-            {"source": "m.md", "title": "Observation title"},
-        )
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_id",
+                "Observation: continue working on review layout",
+                {"source": "m.md", "title": "Observation title"},
+            )
+        ],
+    )
     state_dir = preflight_project / ".oem" / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
     _write_json(
@@ -1374,8 +1666,12 @@ def test_preflight_active_work_conflict_can_still_suggest_after_weak_memory_filt
     )
     runtime_dir = preflight_project / ".oem" / ".runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "context.md").write_text("Active project: /project/alpha\n", encoding="utf-8")
-    (state_dir / "session-handoff.md").write_text("Project: /project/beta\n", encoding="utf-8")
+    (runtime_dir / "context.md").write_text(
+        "Active project: /project/alpha\n", encoding="utf-8"
+    )
+    (state_dir / "session-handoff.md").write_text(
+        "Project: /project/beta\n", encoding="utf-8"
+    )
 
     result = run_preflight(
         "continue",
@@ -1383,15 +1679,28 @@ def test_preflight_active_work_conflict_can_still_suggest_after_weak_memory_filt
         write_audit=False,
     )
     assert result.decision in ("suggest", "required")
-    assert "active work" in result.reason or "conflict" in result.reason or "signals differ" in result.reason
+    assert (
+        "active work" in result.reason
+        or "conflict" in result.reason
+        or "signals differ" in result.reason
+    )
 
 
-def test_preflight_scoring_uses_materialized_wiki_memory_type_detection_integration(preflight_project: Path):
+def test_preflight_scoring_uses_materialized_wiki_memory_type_detection_integration(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "## Learnings\n\n- **Decision**: 2_Essay/expertise-debt/Essay_ID.md is the open project."
-    _add_memory_rows(db_path, [
-        ("mem_dec_id", content, {"source": ".oem/wiki/concept_008.md", "title": "Learnings"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_dec_id",
+                content,
+                {"source": ".oem/wiki/concept_008.md", "title": "Learnings"},
+            ),
+        ],
+    )
     result = run_preflight(
         "continue working on Essay_ID.md",
         project=str(preflight_project),
@@ -1406,9 +1715,16 @@ def test_preflight_scoring_uses_materialized_wiki_memory_type_detection_integrat
 def test_preflight_scoring_materialized_wiki_failure_weighting(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "## Learnings\n\n- **Failure**: Do not modify Indonesian essays unless explicitly asked."
-    _add_memory_rows(db_path, [
-        ("mem_fail_id", content, {"source": ".oem/wiki/concept_008.md", "title": "Learnings"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_fail_id",
+                content,
+                {"source": ".oem/wiki/concept_008.md", "title": "Learnings"},
+            ),
+        ],
+    )
     result = run_preflight(
         "For Indonesian essays continue working means analyze not write",
         project=str(preflight_project),
@@ -1422,34 +1738,82 @@ def test_preflight_scoring_materialized_wiki_failure_weighting(preflight_project
 
 def test_t1_t2_t3_remain_rank_one_after_materialized_type_detection():
     from oem_knowledge.memory_ranking import rank_search_results
+
     t1_cands = [
-        {"id": "other", "document": "random prose talking about essay project decision", "score": 1.0, "metadata": {}},
-        {"id": "t1", "document": "## Learnings\n- **Decision**: 2_Essay/expertise-debt/Essay_ID.md is the open project.", "score": 1.0, "metadata": {"memory_type": "decision"}},
+        {
+            "id": "other",
+            "document": "random prose talking about essay project decision",
+            "score": 1.0,
+            "metadata": {},
+        },
+        {
+            "id": "t1",
+            "document": "## Learnings\n- **Decision**: 2_Essay/expertise-debt/Essay_ID.md is the open project.",
+            "score": 1.0,
+            "metadata": {"memory_type": "decision"},
+        },
     ]
-    ranked_t1 = rank_search_results("2_Essay/expertise-debt/Essay_ID.md is the open project", t1_cands)
+    ranked_t1 = rank_search_results(
+        "2_Essay/expertise-debt/Essay_ID.md is the open project", t1_cands
+    )
     assert ranked_t1[0]["id"] == "t1"
 
     t2_cands = [
-        {"id": "other", "document": "random prose talking about essay failure", "score": 1.0, "metadata": {}},
-        {"id": "t2", "document": "## Learnings\n- **Failure**: For Indonesian essays continue working means analyze not write do not modify file unless explicit", "score": 1.0, "metadata": {"memory_type": "failure"}},
+        {
+            "id": "other",
+            "document": "random prose talking about essay failure",
+            "score": 1.0,
+            "metadata": {},
+        },
+        {
+            "id": "t2",
+            "document": "## Learnings\n- **Failure**: For Indonesian essays continue working means analyze not write do not modify file unless explicit",
+            "score": 1.0,
+            "metadata": {"memory_type": "failure"},
+        },
     ]
-    ranked_t2 = rank_search_results("For Indonesian essays continue working means analyze not write do not modify file unless explicit", t2_cands)
+    ranked_t2 = rank_search_results(
+        "For Indonesian essays continue working means analyze not write do not modify file unless explicit",
+        t2_cands,
+    )
     assert ranked_t2[0]["id"] == "t2"
 
     t3_cands = [
-        {"id": "other", "document": "random prose about notebook logs", "score": 1.0, "metadata": {}},
-        {"id": "t3", "document": "Handoff: x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround", "score": 1.0, "metadata": {"memory_type": "technical_handoff"}},
+        {
+            "id": "other",
+            "document": "random prose about notebook logs",
+            "score": 1.0,
+            "metadata": {},
+        },
+        {
+            "id": "t3",
+            "document": "Handoff: x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround",
+            "score": 1.0,
+            "metadata": {"memory_type": "technical_handoff"},
+        },
     ]
-    ranked_t3 = rank_search_results("x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround", t3_cands)
+    ranked_t3 = rank_search_results(
+        "x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround",
+        t3_cands,
+    )
     assert ranked_t3[0]["id"] == "t3"
 
 
-def test_fix_story_page_layout_no_false_suggest_from_failure_memory(preflight_project: Path):
+def test_fix_story_page_layout_no_false_suggest_from_failure_memory(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "## Learnings\n\n- **Failure**: Do not modify Indonesian essays unless explicitly asked. page layout."
-    _add_memory_rows(db_path, [
-        ("mem_fail_id", content, {"source": ".oem/wiki/concept_008.md", "title": "Learnings"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_fail_id",
+                content,
+                {"source": ".oem/wiki/concept_008.md", "title": "Learnings"},
+            ),
+        ],
+    )
     result = run_preflight(
         "fix the story page responsive layout",
         project=str(preflight_project),
@@ -1465,9 +1829,16 @@ def test_fix_story_page_layout_no_false_suggest_from_failure_memory(preflight_pr
 def test_the_current_thing_no_false_memory_suggest(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "## Learnings\n\n- **Decision**: 2_Essay/expertise-debt/Essay_ID.md is the open project. current thing."
-    _add_memory_rows(db_path, [
-        ("mem_dec_id", content, {"source": ".oem/wiki/concept_008.md", "title": "Learnings"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_dec_id",
+                content,
+                {"source": ".oem/wiki/concept_008.md", "title": "Learnings"},
+            ),
+        ],
+    )
     result = run_preflight(
         "the current thing",
         project=str(preflight_project),
@@ -1477,12 +1848,21 @@ def test_the_current_thing_no_false_memory_suggest(preflight_project: Path):
     assert len(matched) == 0
 
 
-def test_adjust_navbar_spacing_mobile_no_irrelevant_memory_match(preflight_project: Path):
+def test_adjust_navbar_spacing_mobile_no_irrelevant_memory_match(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "## Learnings\n\n- **Failure**: Do not modify Indonesian essays unless explicitly asked. mobile."
-    _add_memory_rows(db_path, [
-        ("mem_fail_id", content, {"source": ".oem/wiki/concept_008.md", "title": "Learnings"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_fail_id",
+                content,
+                {"source": ".oem/wiki/concept_008.md", "title": "Learnings"},
+            ),
+        ],
+    )
     result = run_preflight(
         "adjust navbar spacing on mobile",
         project=str(preflight_project),
@@ -1495,9 +1875,16 @@ def test_adjust_navbar_spacing_mobile_no_irrelevant_memory_match(preflight_proje
 def test_preflight_context_excludes_below_floor_memory(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "## Learnings\n\n- **Failure**: Do not modify Indonesian essays unless explicitly asked. page layout."
-    _add_memory_rows(db_path, [
-        ("mem_fail_id", content, {"source": ".oem/wiki/concept_008.md", "title": "Learnings"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_fail_id",
+                content,
+                {"source": ".oem/wiki/concept_008.md", "title": "Learnings"},
+            ),
+        ],
+    )
     result = run_preflight(
         "fix the story page responsive layout",
         project=str(preflight_project),
@@ -1511,9 +1898,16 @@ def test_search_excludes_below_floor_memory(preflight_project: Path):
     engine = KnowledgeEngine(str(preflight_project))
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "## Learnings\n\n- **Failure**: Do not modify Indonesian essays unless explicitly asked. page layout."
-    _add_memory_rows(db_path, [
-        ("mem_fail_id", content, {"source": ".oem/wiki/concept_008.md", "title": "Learnings"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_fail_id",
+                content,
+                {"source": ".oem/wiki/concept_008.md", "title": "Learnings"},
+            ),
+        ],
+    )
     engine.session_start(str(preflight_project))
     results = engine.search.search("fix the story page responsive layout")
     matched = [r for r in results if r.get("id") == "mem_fail_id"]
@@ -1524,21 +1918,33 @@ def test_search_excludes_below_floor_active_work_signal_memory(preflight_project
     engine = KnowledgeEngine(str(preflight_project))
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "Observation: 2_Essay/expertise-debt/Essay_ID.md is the open project."
-    _add_memory_rows(db_path, [
-        ("mem_obs_id", content, {"source": ".oem/wiki/concept_009.md", "title": "Observations"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_obs_id",
+                content,
+                {"source": ".oem/wiki/concept_009.md", "title": "Observations"},
+            ),
+        ],
+    )
     engine.session_start(str(preflight_project))
     results = engine.search.search("fix the story page responsive layout")
     matched = [r for r in results if r.get("id") == "mem_obs_id"]
     assert len(matched) == 0
 
 
-def test_topic_only_score_1_memory_excluded_from_preflight_context(preflight_project: Path):
+def test_topic_only_score_1_memory_excluded_from_preflight_context(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "Some random notes about split memory warning."
-    _add_memory_rows(db_path, [
-        ("mem_weak_id", content, {"source": "notes.md", "title": "Random Notes"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_weak_id", content, {"source": "notes.md", "title": "Random Notes"}),
+        ],
+    )
     result = run_preflight(
         "Check split memory warning",
         project=str(preflight_project),
@@ -1548,12 +1954,17 @@ def test_topic_only_score_1_memory_excluded_from_preflight_context(preflight_pro
     assert len(matched) == 0
 
 
-def test_topic_only_memory_match_records_weak_topic_rejection_reason(preflight_project: Path):
+def test_topic_only_memory_match_records_weak_topic_rejection_reason(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "Some random notes about split memory warning."
-    _add_memory_rows(db_path, [
-        ("mem_weak_id", content, {"source": "notes.md", "title": "Random Notes"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_weak_id", content, {"source": "notes.md", "title": "Random Notes"}),
+        ],
+    )
     result = run_preflight(
         "Check split memory warning",
         project=str(preflight_project),
@@ -1563,12 +1974,17 @@ def test_topic_only_memory_match_records_weak_topic_rejection_reason(preflight_p
     assert result.rejection_reasons["weak_topic_only"] >= 1
 
 
-def test_check_split_memory_warning_does_not_surface_irrelevant_memory(preflight_project: Path):
+def test_check_split_memory_warning_does_not_surface_irrelevant_memory(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "Notes about splits and warnings."
-    _add_memory_rows(db_path, [
-        ("mem_weak_id", content, {"source": "notes.md", "title": "Notes"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_weak_id", content, {"source": "notes.md", "title": "Notes"}),
+        ],
+    )
     result = run_preflight(
         "Check split memory warning",
         project=str(preflight_project),
@@ -1580,9 +1996,12 @@ def test_check_split_memory_warning_does_not_surface_irrelevant_memory(preflight
 def test_topic_only_match_does_not_drive_suggest(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "Notes about splits and warnings."
-    _add_memory_rows(db_path, [
-        ("mem_weak_id", content, {"source": "notes.md", "title": "Notes"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_weak_id", content, {"source": "notes.md", "title": "Notes"}),
+        ],
+    )
     result = run_preflight(
         "Check split memory warning",
         project=str(preflight_project),
@@ -1591,12 +2010,17 @@ def test_topic_only_match_does_not_drive_suggest(preflight_project: Path):
     assert result.decision == "noop"
 
 
-def test_exact_phrase_memory_still_surfaces_after_topic_only_filter(preflight_project: Path):
+def test_exact_phrase_memory_still_surfaces_after_topic_only_filter(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "This contains exact phrase Check split memory warning in text."
-    _add_memory_rows(db_path, [
-        ("mem_phrase_id", content, {"source": "notes.md", "title": "Notes"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_phrase_id", content, {"source": "notes.md", "title": "Notes"}),
+        ],
+    )
     result = run_preflight(
         "Check split memory warning",
         project=str(preflight_project),
@@ -1609,12 +2033,19 @@ def test_exact_phrase_memory_still_surfaces_after_topic_only_filter(preflight_pr
 
 def test_t1_t2_t3_remain_rank_one_after_topic_only_filter(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    
+
     # T1
     t1_content = "## Learnings\n\n- **Decision**: 2_Essay/expertise-debt/Essay_ID.md is the open project."
-    _add_memory_rows(db_path, [
-        ("mem_t1_id", t1_content, {"source": "2_Essay/expertise-debt/Essay_ID.md", "title": "Learnings"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            (
+                "mem_t1_id",
+                t1_content,
+                {"source": "2_Essay/expertise-debt/Essay_ID.md", "title": "Learnings"},
+            ),
+        ],
+    )
     res_t1 = run_preflight(
         "2_Essay/expertise-debt/Essay_ID.md is the open project",
         project=str(preflight_project),
@@ -1622,12 +2053,15 @@ def test_t1_t2_t3_remain_rank_one_after_topic_only_filter(preflight_project: Pat
     )
     assert len(res_t1.matched_memory) >= 1
     assert res_t1.matched_memory[0].id == "mem_t1_id"
-    
+
     # T2
     t2_content = "## Learnings\n\n- **Failure**: For Indonesian essays continue working means Indonesian essays Indonesian essays continue working means analyze not write Indonesian essays Indonesian essays continue working."
-    _add_memory_rows(db_path, [
-        ("mem_t2_id", t2_content, {"source": "workflow.md", "title": "Learnings"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_t2_id", t2_content, {"source": "workflow.md", "title": "Learnings"}),
+        ],
+    )
     res_t2 = run_preflight(
         "Indonesian essays continue working means analyze not write do not modify Indonesian essays unless explicit",
         project=str(preflight_project),
@@ -1635,12 +2069,15 @@ def test_t1_t2_t3_remain_rank_one_after_topic_only_filter(preflight_project: Pat
     )
     assert len(res_t2.matched_memory) >= 1
     assert res_t2.matched_memory[0].id == "mem_t2_id"
-    
+
     # T3
     t3_content = "## Learnings\n\n- **Handoff**: x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround."
-    _add_memory_rows(db_path, [
-        ("mem_t3_id", t3_content, {"source": "handoff.md", "title": "Learnings"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_t3_id", t3_content, {"source": "handoff.md", "title": "Learnings"}),
+        ],
+    )
     res_t3 = run_preflight(
         "x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround",
         project=str(preflight_project),
@@ -1653,9 +2090,12 @@ def test_t1_t2_t3_remain_rank_one_after_topic_only_filter(preflight_project: Pat
 def test_topic_only_ranking_reason_without_boosts_is_filtered(preflight_project: Path):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
     content = "Some random notes about split memory warning."
-    _add_memory_rows(db_path, [
-        ("mem_weak_id", content, {"source": "notes.md", "title": "Random Notes"}),
-    ])
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_weak_id", content, {"source": "notes.md", "title": "Random Notes"}),
+        ],
+    )
     result = run_preflight(
         "Check split memory warning",
         project=str(preflight_project),
@@ -1664,8 +2104,11 @@ def test_topic_only_ranking_reason_without_boosts_is_filtered(preflight_project:
     assert "mem_weak_id" not in [m.id for m in result.matched_memory]
 
 
-def test_topic_only_boost_key_without_strong_evidence_is_filtered(preflight_project: Path):
+def test_topic_only_boost_key_without_strong_evidence_is_filtered(
+    preflight_project: Path,
+):
     from oem_knowledge.preflight.router import is_weak_memory_match
+
     rm = {
         "final_score": 1.0,
         "score": 1.0,
@@ -1683,12 +2126,19 @@ def test_topic_only_boost_key_without_strong_evidence_is_filtered(preflight_proj
     assert reason == "weak_topic_only"
 
 
-def test_active_work_phrase_in_document_alone_does_not_rescue_topic_only_match(preflight_project: Path):
+def test_active_work_phrase_in_document_alone_does_not_rescue_topic_only_match(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    content = "This is the open project notes. Some random notes about split memory warning."
-    _add_memory_rows(db_path, [
-        ("mem_weak_id", content, {"source": "notes.md", "title": "Random Notes"}),
-    ])
+    content = (
+        "This is the open project notes. Some random notes about split memory warning."
+    )
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_weak_id", content, {"source": "notes.md", "title": "Random Notes"}),
+        ],
+    )
     result = run_preflight(
         "Check split memory warning",
         project=str(preflight_project),
@@ -1697,35 +2147,32 @@ def test_active_work_phrase_in_document_alone_does_not_rescue_topic_only_match(p
     assert "mem_weak_id" not in [m.id for m in result.matched_memory]
 
 
-def test_below_relevance_floor_and_weak_topic_only_rejection_reasons_are_distinct(preflight_project: Path):
+def test_below_relevance_floor_and_weak_topic_only_rejection_reasons_are_distinct(
+    preflight_project: Path,
+):
     db_path = preflight_project / ".oem" / ".local_vector_db" / "vectors.db"
-    
+
     content_floor = "## Learnings\n\n- **Failure**: Do not modify Indonesian essays unless explicitly asked. page layout."
     content_topic = "Some random notes about split memory warning."
-    
-    _add_memory_rows(db_path, [
-        ("mem_floor_id", content_floor, {"source": "notes.md", "title": "Floor"}),
-        ("mem_topic_id", content_topic, {"source": "notes.md", "title": "Topic"}),
-    ])
-    
+
+    _add_memory_rows(
+        db_path,
+        [
+            ("mem_floor_id", content_floor, {"source": "notes.md", "title": "Floor"}),
+            ("mem_topic_id", content_topic, {"source": "notes.md", "title": "Topic"}),
+        ],
+    )
+
     res_floor = run_preflight(
         "fix the story page responsive layout",
         project=str(preflight_project),
         write_audit=False,
     )
     assert res_floor.rejection_reasons.get("below_relevance_floor", 0) >= 1
-    
+
     res_topic = run_preflight(
         "Check split memory warning",
         project=str(preflight_project),
         write_audit=False,
     )
     assert res_topic.rejection_reasons.get("weak_topic_only", 0) >= 1
-
-
-
-
-
-
-
-

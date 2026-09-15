@@ -14,6 +14,7 @@ from oem_knowledge.storage import (
 def engine(tmp_path):
     """Create a fresh engine with initialized project."""
     from oem_knowledge.engine import KnowledgeEngine
+
     project_dir = tmp_path / "test_project"
     project_dir.mkdir()
     eng = KnowledgeEngine(project_dir)
@@ -22,7 +23,6 @@ def engine(tmp_path):
 
 
 class TestStorageProtocolCompliance:
-
     def test_state_is_event_store(self, engine):
         assert isinstance(engine.state, EventStoreProtocol)
 
@@ -34,19 +34,22 @@ class TestStorageProtocolCompliance:
 
 
 class TestComputationProtocolCompliance:
-
     def test_state_is_snapshot(self, engine):
         from oem_knowledge.computation import SnapshotProtocol
+
         assert isinstance(engine.state, SnapshotProtocol)
 
     def test_reflection_is_reflection_proto(self, engine):
         from oem_knowledge.computation import ReflectionProtocol
+
         assert isinstance(engine.reflection, ReflectionProtocol)
 
     def test_search_is_indexing(self, engine):
         from oem_knowledge.computation import IndexingProtocol
+
         assert isinstance(engine.search, IndexingProtocol)
 
     def test_search_is_search(self, engine):
         from oem_knowledge.computation import SearchProtocol
+
         assert isinstance(engine.search, SearchProtocol)

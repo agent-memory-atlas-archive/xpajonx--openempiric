@@ -37,9 +37,7 @@ def _break_cache(monkeypatch, tmp_path):
     root_b = tmp_path / "cache-b"
     root_a.mkdir(parents=True)
     root_b.mkdir(parents=True)
-    monkeypatch.setattr(
-        "pathlib.Path.home", classmethod(lambda cls: root_a)
-    )
+    monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: root_a))
     monkeypatch.setitem(
         sys.modules,
         "fastembed.common.utils",
@@ -50,7 +48,8 @@ def _break_cache(monkeypatch, tmp_path):
 
 def _run_session_end(engine, project_dir):
     with patch.object(
-        KnowledgeEngine, "_download_model",
+        KnowledgeEngine,
+        "_download_model",
         side_effect=AssertionError("download attempted"),
     ) as mock_dl:
         t0 = time.monotonic()
@@ -64,7 +63,9 @@ def _run_session_end(engine, project_dir):
     return res, elapsed, mock_dl
 
 
-def test_session_end_fastembed_import_failure_never_downloads(tmp_path, monkeypatch, temp_project):
+def test_session_end_fastembed_import_failure_never_downloads(
+    tmp_path, monkeypatch, temp_project
+):
     project_dir, engine = temp_project
     monkeypatch.setitem(sys.modules, "fastembed", None)
     _break_cache(monkeypatch, tmp_path)
@@ -121,7 +122,9 @@ class _FakeCtx:
         return _FakeProc()
 
 
-def test_index_isolated_budget_timeout_returns_partial_fast(tmp_path, monkeypatch, temp_project):
+def test_index_isolated_budget_timeout_returns_partial_fast(
+    tmp_path, monkeypatch, temp_project
+):
     project_dir, engine = temp_project
     with patch("multiprocessing.get_context", return_value=_FakeCtx()):
         t0 = time.monotonic()
@@ -143,7 +146,10 @@ def test_run_isolated_index_sets_offline_env_and_succeeds(temp_project):
         assert os.environ.get("TRANSFORMERS_OFFLINE") == "1"
         assert res["status"] == "success"
     finally:
-        for key, prev in (("HF_HUB_OFFLINE", prev_hf), ("TRANSFORMERS_OFFLINE", prev_tf)):
+        for key, prev in (
+            ("HF_HUB_OFFLINE", prev_hf),
+            ("TRANSFORMERS_OFFLINE", prev_tf),
+        ):
             if prev is None:
                 os.environ.pop(key, None)
             else:
@@ -212,7 +218,10 @@ def test_run_isolated_index_worker_exception_returns_error_dict(tmp_path):
         assert result["status"] == "error"
         assert "boom" in result["error"]
     finally:
-        for key, prev in (("HF_HUB_OFFLINE", prev_hf), ("TRANSFORMERS_OFFLINE", prev_tf)):
+        for key, prev in (
+            ("HF_HUB_OFFLINE", prev_hf),
+            ("TRANSFORMERS_OFFLINE", prev_tf),
+        ):
             if prev is None:
                 os.environ.pop(key, None)
             else:

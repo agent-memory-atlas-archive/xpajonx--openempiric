@@ -21,6 +21,9 @@ export interface ConceptData {
   skills: string[];
   scope: "project" | "user" | "session";
   created_by?: string | null;
+  user_id?: string | null;
+  project_id?: string | null;
+  session_id?: string | null;
   last_accessed_at: number;
   access_count: number;
 }
@@ -29,7 +32,7 @@ export interface KnowledgeEvent {
   event_id: string;
   timestamp: string;
   project: string;
-  session_id: string;
+  session_id?: string | null;
   event_type: string;
   concept_candidates: string[];
   summary: string;
@@ -43,6 +46,9 @@ export interface KnowledgeEvent {
   cost?: number | null;
   duration_s?: number | null;
   scope: "project" | "user" | "session";
+  user_id?: string | null;
+  project_id?: string | null;
+  created_by?: string | null;
 }
 
 export interface TodoItem {
@@ -62,6 +68,9 @@ export interface RetrievalMetrics {
   cache_hits: number;
   cache_misses: number;
   concepts_retrieved: number;
+  results_returned: number;
+  fallback_searches: number;
+  search_errors: number;
 }
 
 export interface ContextMetrics {
@@ -116,7 +125,7 @@ export interface OutcomeMetrics {
 export interface OutcomeRecord {
   schema_version: number;
   session_id: string;
-  outcome: "success" | "failure" | "abandoned";
+  outcome: "success" | "failure" | "abandoned" | "success_with_warnings" | "partial";
   referenced_concepts: string[];
   retrieved_concepts: string[];
   reason?: string | null;

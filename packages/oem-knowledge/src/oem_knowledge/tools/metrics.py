@@ -1,100 +1,171 @@
 from __future__ import annotations
+
 import json
+import os
 import time
 from pathlib import Path
 
+from oem_knowledge.fs import FileLock
+
+_DEFAULT_METRICS = {
+    "retrieval": {
+        "search_count": 0,
+        "search_latency_total": 0.0,
+        "search_latency_min": None,
+        "search_latency_max": None,
+        "last_search_latency": None,
+        "last_search_at": None,
+        "cache_hits": 0,
+        "cache_misses": 0,
+        "concepts_retrieved": 0,
+        "results_returned": 0,
+        "fallback_searches": 0,
+        "search_errors": 0,
+    },
+    "context": {
+        "context_count": 0,
+        "context_latency_total": 0.0,
+        "context_latency_min": None,
+        "context_latency_max": None,
+        "last_context_latency": None,
+        "last_context_at": None,
+    },
+    "knowledge_usage": {
+        "concepts_injected": 0,
+        "concepts_referenced": 0,
+        "concepts_ignored": 0,
+        "agent_decisions_aligned": 0,
+        "last_report_at": None,
+    },
+    "reflection": {
+        "structured_events": 0,
+        "fallback_extractions": 0,
+        "empty_reflections": 0,
+        "file_observations": 0,
+        "noise_events_filtered": 0,
+        "telemetry_events_skipped": 0,
+    },
+    "runtime": {
+        "sessions_started": 0,
+        "sessions_completed": 0,
+        "sessions_failed": 0,
+        "sessions_recovered": 0,
+        "reflections": 0,
+        "materializations": 0,
+    },
+}
+_UPDATE_SECTIONS = {
+    "search_count": "retrieval",
+    "search_latency": "retrieval",
+    "results_returned": "retrieval",
+    "concepts_retrieved": "retrieval",
+    "fallback_searches": "retrieval",
+    "search_errors": "retrieval",
+    "context_count": "context",
+    "context_latency": "context",
+    "concepts_injected": "knowledge_usage",
+    "concepts_referenced": "knowledge_usage",
+    "concepts_ignored": "knowledge_usage",
+    "agent_decisions_aligned": "knowledge_usage",
+    "structured_events": "reflection",
+    "fallback_extractions": "reflection",
+    "empty_reflections": "reflection",
+    "file_observations": "reflection",
+    "noise_events_filtered": "reflection",
+    "telemetry_events_skipped": "reflection",
+    "sessions_started": "runtime",
+    "sessions_completed": "runtime",
+    "sessions_failed": "runtime",
+    "sessions_recovered": "runtime",
+    "reflections": "runtime",
+    "materializations": "runtime",
+}
+_LATENCY_KEYS = {"search_latency", "context_latency"}
+_USAGE_KEYS = {
+    "concepts_injected",
+    "concepts_referenced",
+    "concepts_ignored",
+    "agent_decisions_aligned",
+}
+
+
+def _new_metrics() -> dict:
+    return {section: values.copy() for section, values in _DEFAULT_METRICS.items()}
+
+
+def _merge_existing(data: dict, existing: object) -> None:
+    if not isinstance(existing, dict):
+        return
+    for section, values in existing.items():
+        if isinstance(data.get(section), dict) and isinstance(values, dict):
+            data[section].update(values)
+        elif section not in data:
+            data[section] = values
+
+
+def _apply_updates(data: dict, updates: dict, now_str: str) -> None:
+    for key, raw_value in updates.items():
+        section = _UPDATE_SECTIONS.get(key)
+        if section is None or raw_value is None:
+            continue
+        target = data.setdefault(section, {})
+        if key in _LATENCY_KEYS:
+            try:
+                value = float(raw_value)
+            except (TypeError, ValueError):
+                continue
+            prefix = "search" if key == "search_latency" else "context"
+            total_key = f"{prefix}_latency_total"
+            min_key = f"{prefix}_latency_min"
+            max_key = f"{prefix}_latency_max"
+            target[total_key] = float(target.get(total_key, 0.0)) + value
+            previous_min = target.get(min_key)
+            previous_max = target.get(max_key)
+            target[min_key] = (
+                value if previous_min is None else min(float(previous_min), value)
+            )
+            target[max_key] = (
+                value if previous_max is None else max(float(previous_max), value)
+            )
+            target[f"last_{prefix}_latency"] = value
+            target[f"last_{prefix}_at"] = now_str
+            continue
+        try:
+            value = int(raw_value)
+        except (TypeError, ValueError):
+            continue
+        target[key] = int(target.get(key, 0)) + value
+    if _USAGE_KEYS.intersection(updates):
+        data["knowledge_usage"]["last_report_at"] = now_str
+
 
 def update_metrics_file(metrics_file: Path, updates: dict):
-    data = {
-        "retrieval": {
-            "search_count": 0,
-            "search_latency_total": 0.0,
-            "search_latency_min": None,
-            "search_latency_max": None,
-            "last_search_latency": None,
-            "last_search_at": None,
-            "cache_hits": 0,
-            "cache_misses": 0,
-            "concepts_retrieved": 0,
-        },
-        "context": {
-            "context_count": 0,
-            "context_latency_total": 0.0,
-            "context_latency_min": None,
-            "context_latency_max": None,
-            "last_context_latency": None,
-            "last_context_at": None,
-        },
-        "knowledge_usage": {
-            "concepts_injected": 0,
-            "concepts_referenced": 0,
-            "concepts_ignored": 0,
-            "agent_decisions_aligned": 0,
-            "last_report_at": None,
-        },
-        "reflection": {
-            "structured_events": 0,
-            "fallback_extractions": 0,
-            "empty_reflections": 0,
-            "file_observations": 0,
-            "noise_events_filtered": 0,
-            "telemetry_events_skipped": 0,
-        },
-        "runtime": {
-            "sessions_started": 0,
-            "sessions_completed": 0,
-            "sessions_failed": 0,
-            "sessions_recovered": 0,
-            "reflections": 0,
-            "materializations": 0,
-        },
-    }
-    if metrics_file.exists():
-        try:
-            existing = json.loads(metrics_file.read_text(encoding="utf-8"))
-            data.update(existing)
-            for k in ["retrieval", "context", "knowledge_usage", "reflection", "runtime"]:
-                if k in existing:
-                    data[k].update(existing[k])
-        except Exception:
-            pass
-
-    now_str = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-    if "concepts_referenced" in updates:
-        data["knowledge_usage"]["concepts_referenced"] += updates["concepts_referenced"]
-    if "concepts_ignored" in updates:
-        data["knowledge_usage"]["concepts_ignored"] += updates["concepts_ignored"]
-    if "agent_decisions_aligned" in updates:
-        data["knowledge_usage"]["agent_decisions_aligned"] += updates["agent_decisions_aligned"]
-    if "structured_events" in updates:
-        data["reflection"]["structured_events"] += updates["structured_events"]
-    if "fallback_extractions" in updates:
-        data["reflection"]["fallback_extractions"] += updates["fallback_extractions"]
-    if "empty_reflections" in updates:
-        data["reflection"]["empty_reflections"] += updates["empty_reflections"]
-    if "file_observations" in updates:
-        data["reflection"]["file_observations"] += updates["file_observations"]
-    if "noise_events_filtered" in updates:
-        data["reflection"]["noise_events_filtered"] += updates["noise_events_filtered"]
-    if "telemetry_events_skipped" in updates:
-        data["reflection"]["telemetry_events_skipped"] += updates["telemetry_events_skipped"]
-    if "sessions_started" in updates:
-        data["runtime"]["sessions_started"] += updates["sessions_started"]
-    if "sessions_completed" in updates:
-        data["runtime"]["sessions_completed"] += updates["sessions_completed"]
-    if "sessions_failed" in updates:
-        data["runtime"]["sessions_failed"] += updates["sessions_failed"]
-    if "sessions_recovered" in updates:
-        data["runtime"]["sessions_recovered"] += updates["sessions_recovered"]
-    if "reflections" in updates:
-        data["runtime"]["reflections"] += updates["reflections"]
-    if "materializations" in updates:
-        data["runtime"]["materializations"] += updates["materializations"]
-    data["knowledge_usage"]["last_report_at"] = now_str
-
+    metrics_file = Path(metrics_file)
     metrics_file.parent.mkdir(parents=True, exist_ok=True)
-    metrics_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    lock_path = metrics_file.with_suffix(metrics_file.suffix + ".lock")
+    with FileLock(lock_path, timeout=60.0):
+        data = _new_metrics()
+        if metrics_file.exists():
+            try:
+                _merge_existing(
+                    data, json.loads(metrics_file.read_text(encoding="utf-8"))
+                )
+            except (OSError, TypeError, ValueError, json.JSONDecodeError):
+                pass
+        now_str = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _apply_updates(data, updates, now_str)
+        temp_path = metrics_file.with_name(
+            f".{metrics_file.name}.{os.getpid()}.{time.time_ns()}.tmp"
+        )
+        try:
+            temp_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            temp_path.replace(metrics_file)
+        finally:
+            if temp_path.exists():
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
 
 
 def report_usage(

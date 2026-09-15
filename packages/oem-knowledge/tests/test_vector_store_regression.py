@@ -20,6 +20,7 @@ from oem_knowledge.fs import FileLock
 
 # ========== Helpers ==========
 
+
 def assert_valid_jsonl(path: Path) -> None:
     assert path.exists(), f"JSONL file {path} does not exist"
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -34,10 +35,7 @@ def assert_valid_json(path: Path) -> None:
 
 
 def make_conversation(label: str) -> str:
-    return (
-        f"decision: Use {label} memory path\n"
-        f"validation: {label} commit completed\n"
-    )
+    return f"decision: Use {label} memory path\nvalidation: {label} commit completed\n"
 
 
 def create_project_with_wiki(tmp_path: Path) -> KnowledgeEngine:
@@ -46,23 +44,44 @@ def create_project_with_wiki(tmp_path: Path) -> KnowledgeEngine:
     wiki_dir = engine._concepts_dir(str(tmp_path))
     wiki_dir.mkdir(parents=True, exist_ok=True)
     for i in range(3):
-        (wiki_dir / f"concept{i}.md").write_text(f"# Concept {i}\n\nBody text with [[Linked{i}]]")
+        (wiki_dir / f"concept{i}.md").write_text(
+            f"# Concept {i}\n\nBody text with [[Linked{i}]]"
+        )
     return engine
 
 
 @pytest.fixture(autouse=True)
 def fast_locks():
     original_init = FileLock.__init__
-    def patched_init(self, lock_path, timeout=10.0, stale_timeout=300.0, poll_interval=0.1, *args, **kwargs):
+
+    def patched_init(
+        self,
+        lock_path,
+        timeout=10.0,
+        stale_timeout=300.0,
+        poll_interval=0.1,
+        *args,
+        **kwargs,
+    ):
         forced_timeout = 0.2 if timeout >= 1.0 else timeout
         forced_stale = 0.4 if stale_timeout >= 10.0 else stale_timeout
         forced_poll = 0.02 if poll_interval >= 0.05 else poll_interval
-        original_init(self, lock_path, timeout=forced_timeout, stale_timeout=forced_stale, poll_interval=forced_poll, *args, **kwargs)
+        original_init(
+            self,
+            lock_path,
+            timeout=forced_timeout,
+            stale_timeout=forced_stale,
+            poll_interval=forced_poll,
+            *args,
+            **kwargs,
+        )
+
     with patch.object(FileLock, "__init__", patched_init):
         yield
 
 
 # ========== Test 1: Repeated indexing ==========
+
 
 def test_repeated_indexing_no_lock_errors(tmp_path):
     """15+ repeated index_all() calls should not cause sqlite lock errors."""
@@ -73,10 +92,11 @@ def test_repeated_indexing_no_lock_errors(tmp_path):
     assert stats["status"] in ("success", "partial")
 
     for i in range(25):
-        force = (i % 3 == 0)
+        force = i % 3 == 0
         stats = engine.search.index_all(force=force)
-        assert stats["status"] in ("success", "partial"), \
+        assert stats["status"] in ("success", "partial"), (
             f"Iteration {i}: unexpected status {stats['status']}"
+        )
 
     elapsed = time.perf_counter() - elapsed_start
     print(f"[bench] 25 index operations elapsed: {elapsed:.3f}s")
@@ -84,10 +104,13 @@ def test_repeated_indexing_no_lock_errors(tmp_path):
     chunks = engine.search.vector_store.all_chunks()
     assert len(chunks) > 0
 
-    engine.search.vector_store.upsert("verify-id", "verify doc", {"source": "verify"}, [0.1])
+    engine.search.vector_store.upsert(
+        "verify-id", "verify doc", {"source": "verify"}, [0.1]
+    )
 
 
 # ========== Test 2: Repeated search ==========
+
 
 def test_repeated_search_no_lock_errors(tmp_path):
     """100 search() calls should not cause lock errors or degrade results."""
@@ -108,6 +131,7 @@ def test_repeated_search_no_lock_errors(tmp_path):
 
 # ========== Test 3: Repeated session commits ==========
 
+
 def test_repeated_session_commits_healthy(tmp_path):
     """10 repeated session_commit calls should not corrupt registry or events."""
     engine = KnowledgeEngine(tmp_path)
@@ -120,8 +144,9 @@ def test_repeated_session_commits_healthy(tmp_path):
             conversation_text=make_conversation(f"iteration-{i}"),
             session_id=f"sess-{i}",
         )
-        assert res["status"] in ("success", "partial", "error"), \
+        assert res["status"] in ("success", "partial", "error"), (
             f"Iteration {i}: unexpected status {res['status']}"
+        )
         if res["status"] == "error":
             assert "lock" in res.get("message", "").lower() or any(
                 "lock" in w.lower() for w in res.get("warnings", [])
@@ -139,6 +164,7 @@ def test_repeated_session_commits_healthy(tmp_path):
 
 
 # ========== Test 4: Engine context manager repetition ==========
+
 
 def test_engine_context_manager_repetition(tmp_path):
     """20 repeated context manager openings should not leak resources."""
@@ -162,6 +188,7 @@ def test_engine_context_manager_repetition(tmp_path):
 
 # ========== Test 5: MCP-style request repetition ==========
 
+
 def test_mcp_style_request_repetition(tmp_path, monkeypatch):
     """50 repeated MCP-style tool calls should close engine every time."""
     from fastmcp import FastMCP
@@ -183,26 +210,43 @@ def test_mcp_style_request_repetition(tmp_path, monkeypatch):
             self.state.merge_concepts.return_value = {"status": "error", "message": ""}
             self.state.detect_stale_concepts.return_value = []
             self.materialization = MagicMock()
-            self.materialization.materialize_concepts.return_value = {"message": "", "materialized": []}
-            self.materialization.update_graph.return_value = {"message": "", "links_updated": 0}
+            self.materialization.materialize_concepts.return_value = {
+                "message": "",
+                "materialized": [],
+            }
+            self.materialization.update_graph.return_value = {
+                "message": "",
+                "links_updated": 0,
+            }
             self.reflection = MagicMock()
-            self.reflection.reflect_session.return_value = {"status": "success", "knowledge_events": [], "report_path": ""}
+            self.reflection.reflect_session.return_value = {
+                "status": "success",
+                "knowledge_events": [],
+                "report_path": "",
+            }
             self.fitness = MagicMock()
             self.fitness.calculate_fitness.return_value = {}
             self.event_migrator = MagicMock()
-            self.event_migrator.get_schema_status.return_value = {"status": "up_to_date"}
+            self.event_migrator.get_schema_status.return_value = {
+                "status": "up_to_date"
+            }
             self._resolve_harness = MagicMock(return_value=tmp_path / ".oem")
 
         def __enter__(self):
             return self
+
         def __exit__(self, *args):
             self.close()
+
         def close(self):
             close_count.append(True)
+
         def propose_merges(self, *args, **kwargs):
             return []
+
         def detect_contradictions(self, *args, **kwargs):
             return []
+
         def embedding_cache_ready(self):
             return True
 
@@ -210,26 +254,29 @@ def test_mcp_style_request_repetition(tmp_path, monkeypatch):
     monkeypatch.setattr("oem_knowledge.tools.concepts.KnowledgeEngine", FakeEngine)
 
     registered_tools = {}
+
     class MockMCP(FastMCP):
         def __init__(self):
             super().__init__("test")
+
         def tool(self, name=None):
             def decorator(f):
                 registered_tools[name or f.__name__] = f
                 return f
+
             return decorator
 
     server_module.mount_tools(MockMCP())
 
     close_count.clear()
     for _ in range(50):
-        registered_tools['knowledge_search'](query="test", project="")
+        registered_tools["knowledge_search"](query="test", project="")
 
-    assert len(close_count) == 50, \
-        f"Expected 50 closes, got {len(close_count)}"
+    assert len(close_count) == 50, f"Expected 50 closes, got {len(close_count)}"
 
 
 # ========== Test 6: Close/reopen stress ==========
+
 
 def test_close_reopen_stress(tmp_path):
     """100 close/reopen cycles should not corrupt the database."""
@@ -255,6 +302,7 @@ def test_close_reopen_stress(tmp_path):
 
 # ========== Test 7: No ResourceWarning ==========
 
+
 def test_no_resource_warnings_during_repeated_ops(tmp_path):
     """Repeated operations should not produce ResourceWarning for unclosed sqlite connections."""
     engine = create_project_with_wiki(tmp_path)
@@ -269,11 +317,13 @@ def test_no_resource_warnings_during_repeated_ops(tmp_path):
             engine.search.search("test", k=3)
 
     resource_warnings = [w for w in caught if issubclass(w.category, ResourceWarning)]
-    assert not resource_warnings, \
+    assert not resource_warnings, (
         f"Got {len(resource_warnings)} ResourceWarning(s): {[str(w.message) for w in resource_warnings]}"
+    )
 
 
 # ========== Test 8: DB writable after workflows ==========
+
 
 def test_database_writable_after_repeated_workflows(tmp_path):
     """After repeated indexing + search + commits, a fresh VectorStore can still write."""
@@ -296,6 +346,7 @@ def test_database_writable_after_repeated_workflows(tmp_path):
 
 # ========== Test 9: Optional FD bounds (Linux) ==========
 
+
 def test_file_descriptor_bounds(tmp_path):
     """Repeated operations should not leak file descriptors (Linux /proc only)."""
     fd_dir = Path("/proc/self/fd")
@@ -314,5 +365,6 @@ def test_file_descriptor_bounds(tmp_path):
 
     fd_count_after = len(list(fd_dir.iterdir()))
     fd_increase = fd_count_after - fd_count_before
-    assert fd_increase < 20, \
+    assert fd_increase < 20, (
         f"FD count grew by {fd_increase} after repeated ops (from {fd_count_before} to {fd_count_after})"
+    )

@@ -103,7 +103,9 @@ class TestDreamDecay:
         dream_log_path = tmp_path / ".oem" / "state" / "dream_log.jsonl"
         assert dream_log_path.exists()
         entries = dream_log_path.read_text().strip().split("\n")
-        decay_entries = [json.loads(e) for e in entries if json.loads(e)["action"] == "decay"]
+        decay_entries = [
+            json.loads(e) for e in entries if json.loads(e)["action"] == "decay"
+        ]
         assert len(decay_entries) >= 1
 
 
@@ -168,18 +170,21 @@ class TestDreamArchive:
         # Add events so should_archive has a current_session_count to work with
         from oem_knowledge.models import KnowledgeEvent
         from datetime import datetime, timezone
+
         events = []
         for i in range(35):
-            events.append(KnowledgeEvent(
-                event_id=f"evt_{i:03d}",
-                event_type="observation",
-                summary=f"Event {i}",
-                evidence=f"Evidence for event {i}",
-                session_id=f"s{i}",
-                project=str(tmp_path),
-                source="test",
-                timestamp=datetime.now(timezone.utc).isoformat(),
-            ).model_dump())
+            events.append(
+                KnowledgeEvent(
+                    event_id=f"evt_{i:03d}",
+                    event_type="observation",
+                    summary=f"Event {i}",
+                    evidence=f"Evidence for event {i}",
+                    session_id=f"s{i}",
+                    project=str(tmp_path),
+                    source="test",
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                ).model_dump()
+            )
         engine.state.append_events(events, str(tmp_path))
 
         result = engine.dream(project=str(tmp_path))
@@ -236,6 +241,7 @@ class TestDreamConfig:
     def test_half_life_from_config(self, engine, tmp_path):
         # Write config with very short half-life
         import yaml
+
         config_dir = tmp_path / ".oem" / "config"
         config_dir.mkdir(parents=True, exist_ok=True)
         config = {
@@ -281,6 +287,7 @@ class TestDreamAutoTrigger:
 
     def test_session_end_triggers_dream(self, engine, tmp_path):
         import yaml
+
         config_dir = tmp_path / ".oem" / "config"
         config_dir.mkdir(parents=True, exist_ok=True)
         config = {
@@ -316,6 +323,7 @@ class TestDreamAutoTrigger:
         # Create an event so events_written > 0
         from oem_knowledge.models import KnowledgeEvent
         from datetime import datetime, timezone
+
         event = KnowledgeEvent(
             event_id="test_001",
             event_type="observation",
@@ -329,17 +337,19 @@ class TestDreamAutoTrigger:
         engine.state.append_events([event.model_dump()], str(tmp_path))
 
         # End session with structured events — dream should auto-trigger
-        structured_events = [{
-            "event_id": "test_001",
-            "event_type": "observation",
-            "summary": "Test observation for dream trigger",
-            "evidence": "Created during test",
-            "session_id": "test_session",
-            "project": str(tmp_path),
-            "source": "test",
-            "confidence": 3,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }]
+        structured_events = [
+            {
+                "event_id": "test_001",
+                "event_type": "observation",
+                "summary": "Test observation for dream trigger",
+                "evidence": "Created during test",
+                "session_id": "test_session",
+                "project": str(tmp_path),
+                "source": "test",
+                "confidence": 3,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        ]
         result = engine.session_end(
             project=str(tmp_path),
             conversation_text="Observation: test session for dream trigger",

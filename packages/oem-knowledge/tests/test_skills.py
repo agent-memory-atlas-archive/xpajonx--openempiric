@@ -6,7 +6,11 @@ import pytest
 
 from oem_knowledge.engine import KnowledgeEngine
 from oem_knowledge.models import SkillCandidate, SkillPromotionEvent
-from oem_knowledge.source_classifier import SourceType, classify_source, is_ingestion_eligible
+from oem_knowledge.source_classifier import (
+    SourceType,
+    classify_source,
+    is_ingestion_eligible,
+)
 
 
 @pytest.fixture
@@ -18,7 +22,7 @@ def temp_project(tmp_path):
 
 def test_create_skill_candidate_markdown(temp_project):
     engine, tmp_path = temp_project
-    
+
     candidate = engine.skills.create_skill_candidate(
         candidate_id="skill_candidate_001",
         slug="critical-fix-characterization-workflow",
@@ -28,27 +32,29 @@ def test_create_skill_candidate_markdown(temp_project):
         evidence=[
             "CRIT-03A concept ID collision tests",
             "CRIT-04A import-time environment mutation tests",
-            "CRIT-05A VectorStore lifecycle tests"
+            "CRIT-05A VectorStore lifecycle tests",
         ],
         rationale="This repeated workflow reduced implementation risk and kept the full suite green.",
         confidence="high",
         status="proposed",
         project=str(tmp_path),
     )
-    
+
     layout = engine.layout(str(tmp_path))
-    file_path = layout.skill_candidates_dir / "critical-fix-characterization-workflow.md"
-    
+    file_path = (
+        layout.skill_candidates_dir / "critical-fix-characterization-workflow.md"
+    )
+
     assert file_path.exists()
     content = file_path.read_text(encoding="utf-8")
-    
+
     # Assert frontmatter
     assert "generated_by: openempiric" in content
     assert "source_type: oem_skill_candidate" in content
     assert "status: proposed" in content
     assert "confidence: high" in content
     assert 'slug: "critical-fix-characterization-workflow"' in content
-    
+
     # Assert body sections
     assert "# Critical Fix Characterization Workflow" in content
     assert "## Trigger" in content
@@ -60,14 +66,17 @@ def test_create_skill_candidate_markdown(temp_project):
     assert "- CRIT-04A import-time environment mutation tests" in content
     assert "- CRIT-05A VectorStore lifecycle tests" in content
     assert "## Why this should become a skill" in content
-    assert "This repeated workflow reduced implementation risk and kept the full suite green." in content
+    assert (
+        "This repeated workflow reduced implementation risk and kept the full suite green."
+        in content
+    )
     assert "## Status" in content
     assert "Proposed" in content
 
 
 def test_skill_candidate_contains_generated_by_metadata(temp_project):
     engine, tmp_path = temp_project
-    
+
     candidate = engine.skills.create_skill_candidate(
         candidate_id="sc_002",
         slug="another-workflow",
@@ -78,7 +87,7 @@ def test_skill_candidate_contains_generated_by_metadata(temp_project):
         rationale="some rationale",
         project=str(tmp_path),
     )
-    
+
     loaded = engine.skills.load_skill_candidate("another-workflow", str(tmp_path))
     assert loaded is not None
     assert loaded.candidate_id == "sc_002"
@@ -89,11 +98,11 @@ def test_skill_candidate_is_classified_as_oem_generated():
     c_candidates = classify_source(".oem/skill_candidates/test-skill.md")
     assert c_candidates.source_type == SourceType.OEM_SKILL_CANDIDATE
     assert c_candidates.ingestion_eligible is False
-    
+
     c_skills = classify_source(".oem/skills/test-skill.md")
     assert c_skills.source_type == SourceType.OEM_SKILL
     assert c_skills.ingestion_eligible is False
-    
+
     c_promo = classify_source(".oem/skill_promotions.jsonl")
     assert c_promo.source_type == SourceType.OEM_CONFIG
     assert c_promo.ingestion_eligible is False
@@ -101,7 +110,7 @@ def test_skill_candidate_is_classified_as_oem_generated():
 
 def test_skill_candidate_is_searchable_but_not_ingestion_eligible(temp_project):
     engine, tmp_path = temp_project
-    
+
     # Create candidate
     engine.skills.create_skill_candidate(
         candidate_id="skill_003",
@@ -113,25 +122,25 @@ def test_skill_candidate_is_searchable_but_not_ingestion_eligible(temp_project):
         rationale="because we want it indexed",
         project=str(tmp_path),
     )
-    
+
     # Run search indexing
     index_res = engine.search.index_all(force=True)
     assert index_res["status"] == "success"
-    
+
     # Verify searchable in database
     search_res = engine.search.search("Searchable Candidate Workflow", k=1)
     assert len(search_res) > 0
     match = search_res[0]
-    
+
     assert match["metadata"]["source_type"] == SourceType.OEM_SKILL_CANDIDATE
     assert match["metadata"]["ingestion_eligible"] is False
 
 
 def test_list_skill_candidates(temp_project):
     engine, tmp_path = temp_project
-    
+
     assert len(engine.skills.list_skill_candidates(str(tmp_path))) == 0
-    
+
     engine.skills.create_skill_candidate(
         candidate_id="sc_1",
         slug="candidate-1",
@@ -142,7 +151,7 @@ def test_list_skill_candidates(temp_project):
         rationale="rationale 1",
         project=str(tmp_path),
     )
-    
+
     engine.skills.create_skill_candidate(
         candidate_id="sc_2",
         slug="candidate-2",
@@ -153,7 +162,7 @@ def test_list_skill_candidates(temp_project):
         rationale="rationale 2",
         project=str(tmp_path),
     )
-    
+
     candidates = engine.skills.list_skill_candidates(str(tmp_path))
     assert len(candidates) == 2
     slugs = {c.slug for c in candidates}
@@ -162,7 +171,7 @@ def test_list_skill_candidates(temp_project):
 
 def test_update_skill_candidate_status(temp_project):
     engine, tmp_path = temp_project
-    
+
     engine.skills.create_skill_candidate(
         candidate_id="sc_status",
         slug="status-workflow",
@@ -173,11 +182,13 @@ def test_update_skill_candidate_status(temp_project):
         rationale="test rationale",
         project=str(tmp_path),
     )
-    
+
     # Approve
-    updated = engine.skills.update_skill_candidate_status("status-workflow", "approved", str(tmp_path))
+    updated = engine.skills.update_skill_candidate_status(
+        "status-workflow", "approved", str(tmp_path)
+    )
     assert updated.status == "approved"
-    
+
     # Check that skills/ directory has the approved file
     layout = engine.layout(str(tmp_path))
     approved_file = layout.skills_dir / "status-workflow.md"
@@ -187,9 +198,11 @@ def test_update_skill_candidate_status(temp_project):
     assert "status: approved" in approved_content
 
     # Demote/change status
-    demoted = engine.skills.update_skill_candidate_status("status-workflow", "deferred", str(tmp_path), force=True)
+    demoted = engine.skills.update_skill_candidate_status(
+        "status-workflow", "deferred", str(tmp_path), force=True
+    )
     assert demoted.status == "deferred"
-    
+
     # Verify no destructive deletion in v0.98A:
     # the file in skills/ must still exist but with deferred status
     assert approved_file.exists()
@@ -199,11 +212,11 @@ def test_update_skill_candidate_status(temp_project):
 
 def test_record_skill_promotion_event_jsonl(temp_project):
     engine, tmp_path = temp_project
-    
+
     layout = engine.layout(str(tmp_path))
     promotions_file = layout.skill_promotions_path
     assert not promotions_file.exists()
-    
+
     engine.skills.create_skill_candidate(
         candidate_id="sc_promo",
         slug="promo-workflow",
@@ -214,7 +227,7 @@ def test_record_skill_promotion_event_jsonl(temp_project):
         rationale="test",
         project=str(tmp_path),
     )
-    
+
     assert promotions_file.exists()
     lines = promotions_file.read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 1
@@ -225,10 +238,10 @@ def test_record_skill_promotion_event_jsonl(temp_project):
 
 def test_skill_candidate_storage_does_not_mutate_agents_md(temp_project):
     engine, tmp_path = temp_project
-    
+
     agents_md = tmp_path / "AGENTS.md"
     agents_md.write_text("# Agent Guidelines\n", encoding="utf-8")
-    
+
     engine.skills.create_skill_candidate(
         candidate_id="sc_no_mutate",
         slug="no-mutate-workflow",
@@ -239,38 +252,52 @@ def test_skill_candidate_storage_does_not_mutate_agents_md(temp_project):
         rationale="test",
         project=str(tmp_path),
     )
-    
-    engine.skills.update_skill_candidate_status("no-mutate-workflow", "approved", str(tmp_path))
-    
+
+    engine.skills.update_skill_candidate_status(
+        "no-mutate-workflow", "approved", str(tmp_path)
+    )
+
     assert agents_md.read_text(encoding="utf-8") == "# Agent Guidelines\n"
 
 
-def test_evaluate_skill_candidates_creates_candidate_from_repeated_success(temp_project):
+def test_evaluate_skill_candidates_creates_candidate_from_repeated_success(
+    temp_project,
+):
     engine, tmp_path = temp_project
-    
+
     # 1. Setup concept registry
-    engine.state._save_registry({
-        "concept_critical_fix": {
-            "canonical_name": "critical-fix-characterization",
-            "aliases": [],
-            "status": "validated",
-            "confidence": 3,
-        }
-    }, str(tmp_path))
-    
+    engine.state._save_registry(
+        {
+            "concept_critical_fix": {
+                "canonical_name": "critical-fix-characterization",
+                "aliases": [],
+                "status": "validated",
+                "confidence": 3,
+            }
+        },
+        str(tmp_path),
+    )
+
     # 2. Setup outcomes
     outcomes_file = engine.layout(str(tmp_path)).root / "state" / "outcomes.jsonl"
     outcomes_file.parent.mkdir(parents=True, exist_ok=True)
-    outcomes_file.write_text(json.dumps({
-        "session_id": "session_success_1",
-        "outcome": "success",
-        "retrieved_concepts": ["critical-fix-characterization"],
-        "referenced_concepts": ["critical-fix-characterization"],
-        "timestamp": "2026-06-11T00:00:00Z"
-    }) + "\n", encoding="utf-8")
-    
+    outcomes_file.write_text(
+        json.dumps(
+            {
+                "session_id": "session_success_1",
+                "outcome": "success",
+                "retrieved_concepts": ["critical-fix-characterization"],
+                "referenced_concepts": ["critical-fix-characterization"],
+                "timestamp": "2026-06-11T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     # 3. Setup events (at least 2 matching trigger/behavior heuristic)
     from oem_knowledge.models import KnowledgeEvent
+
     ev1 = KnowledgeEvent(
         event_id="ev_001",
         timestamp="2026-06-11T00:00:00Z",
@@ -281,7 +308,7 @@ def test_evaluate_skill_candidates_creates_candidate_from_repeated_success(temp_
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-03A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     ev2 = KnowledgeEvent(
         event_id="ev_002",
@@ -293,30 +320,34 @@ def test_evaluate_skill_candidates_creates_candidate_from_repeated_success(temp_
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-04A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     engine.state._append_event(ev1, str(tmp_path))
     engine.state._append_event(ev2, str(tmp_path))
-    
+
     # Evaluate
     res = engine.skill_promotion.evaluate_skill_candidates(str(tmp_path))
-    
+
     assert res["status"] == "success"
     assert res["candidates_created"] == 1
     assert len(res["candidates"]) == 1
-    
+
     cand = res["candidates"][0]
     assert cand["slug"] == "critical-fix-characterization-workflow"
     assert cand["title"] == "Critical Fix Characterization Workflow"
     assert cand["confidence"] == "medium"
     assert cand["status"] == "proposed"
-    
+
     # Verify markdown file exists
     layout = engine.layout(str(tmp_path))
-    cand_file = layout.skill_candidates_dir / "critical-fix-characterization-workflow.md"
+    cand_file = (
+        layout.skill_candidates_dir / "critical-fix-characterization-workflow.md"
+    )
     assert cand_file.exists()
-    
-    loaded = engine.skills.load_skill_candidate("critical-fix-characterization-workflow", str(tmp_path))
+
+    loaded = engine.skills.load_skill_candidate(
+        "critical-fix-characterization-workflow", str(tmp_path)
+    )
     assert loaded is not None
     assert loaded.trigger == "When fixing production bugs"
     assert loaded.recommended_behavior == "Start with characterization tests."
@@ -326,52 +357,71 @@ def test_evaluate_skill_candidates_creates_candidate_from_repeated_success(temp_
 
 def test_evaluate_skill_candidates_requires_evidence(temp_project):
     engine, tmp_path = temp_project
-    
+
     # Setup concept registry
-    engine.state._save_registry({
-        "concept_critical_fix": {
-            "canonical_name": "critical-fix",
-            "aliases": [],
-            "status": "validated",
-        }
-    }, str(tmp_path))
-    
+    engine.state._save_registry(
+        {
+            "concept_critical_fix": {
+                "canonical_name": "critical-fix",
+                "aliases": [],
+                "status": "validated",
+            }
+        },
+        str(tmp_path),
+    )
+
     # 1 outcome but no events (no evidence)
     outcomes_file = engine.layout(str(tmp_path)).root / "state" / "outcomes.jsonl"
     outcomes_file.parent.mkdir(parents=True, exist_ok=True)
-    outcomes_file.write_text(json.dumps({
-        "session_id": "session_success_1",
-        "outcome": "success",
-        "retrieved_concepts": ["critical-fix"],
-        "timestamp": "2026-06-11T00:00:00Z"
-    }) + "\n", encoding="utf-8")
-    
+    outcomes_file.write_text(
+        json.dumps(
+            {
+                "session_id": "session_success_1",
+                "outcome": "success",
+                "retrieved_concepts": ["critical-fix"],
+                "timestamp": "2026-06-11T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     res = engine.skill_promotion.evaluate_skill_candidates(str(tmp_path))
     assert res["candidates_created"] == 0
 
 
 def test_evaluate_skill_candidates_requires_trigger(temp_project):
     engine, tmp_path = temp_project
-    
-    engine.state._save_registry({
-        "concept_no_trigger": {
-            "canonical_name": "no-trigger-concept",
-            "aliases": [],
-            "status": "validated",
-        }
-    }, str(tmp_path))
-    
+
+    engine.state._save_registry(
+        {
+            "concept_no_trigger": {
+                "canonical_name": "no-trigger-concept",
+                "aliases": [],
+                "status": "validated",
+            }
+        },
+        str(tmp_path),
+    )
+
     outcomes_file = engine.layout(str(tmp_path)).root / "state" / "outcomes.jsonl"
     outcomes_file.parent.mkdir(parents=True, exist_ok=True)
-    outcomes_file.write_text(json.dumps({
-        "session_id": "session_1",
-        "outcome": "success",
-        "retrieved_concepts": ["no-trigger-concept"],
-        "timestamp": "2026-06-11T00:00:00Z"
-    }) + "\n", encoding="utf-8")
-    
+    outcomes_file.write_text(
+        json.dumps(
+            {
+                "session_id": "session_1",
+                "outcome": "success",
+                "retrieved_concepts": ["no-trigger-concept"],
+                "timestamp": "2026-06-11T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     # Events have no "When/If/During" trigger keywords
     from oem_knowledge.models import KnowledgeEvent
+
     ev1 = KnowledgeEvent(
         event_id="ev_1",
         timestamp="2026-06-11T00:00:00Z",
@@ -382,7 +432,7 @@ def test_evaluate_skill_candidates_requires_trigger(temp_project):
         summary="Some behavior that is recommended.",
         evidence="CRIT-03A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     ev2 = KnowledgeEvent(
         event_id="ev_2",
@@ -394,37 +444,47 @@ def test_evaluate_skill_candidates_requires_trigger(temp_project):
         summary="Another behavior that is recommended.",
         evidence="CRIT-04A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     engine.state._append_event(ev1, str(tmp_path))
     engine.state._append_event(ev2, str(tmp_path))
-    
+
     res = engine.skill_promotion.evaluate_skill_candidates(str(tmp_path))
     assert res["candidates_created"] == 0
 
 
 def test_evaluate_skill_candidates_skips_vague_pattern_without_behavior(temp_project):
     engine, tmp_path = temp_project
-    
-    engine.state._save_registry({
-        "concept_no_behavior": {
-            "canonical_name": "no-behavior-concept",
-            "aliases": [],
-            "status": "validated",
-        }
-    }, str(tmp_path))
-    
+
+    engine.state._save_registry(
+        {
+            "concept_no_behavior": {
+                "canonical_name": "no-behavior-concept",
+                "aliases": [],
+                "status": "validated",
+            }
+        },
+        str(tmp_path),
+    )
+
     outcomes_file = engine.layout(str(tmp_path)).root / "state" / "outcomes.jsonl"
     outcomes_file.parent.mkdir(parents=True, exist_ok=True)
-    outcomes_file.write_text(json.dumps({
-        "session_id": "session_1",
-        "outcome": "success",
-        "retrieved_concepts": ["no-behavior-concept"],
-        "timestamp": "2026-06-11T00:00:00Z"
-    }) + "\n", encoding="utf-8")
-    
+    outcomes_file.write_text(
+        json.dumps(
+            {
+                "session_id": "session_1",
+                "outcome": "success",
+                "retrieved_concepts": ["no-behavior-concept"],
+                "timestamp": "2026-06-11T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     # Events have trigger but no clear behavior keywords (should/must/always/start with)
     from oem_knowledge.models import KnowledgeEvent
+
     ev1 = KnowledgeEvent(
         event_id="ev_1",
         timestamp="2026-06-11T00:00:00Z",
@@ -435,7 +495,7 @@ def test_evaluate_skill_candidates_skips_vague_pattern_without_behavior(temp_pro
         summary="When fixing bugs, we did some testing.",
         evidence="CRIT-03A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     ev2 = KnowledgeEvent(
         event_id="ev_2",
@@ -447,18 +507,18 @@ def test_evaluate_skill_candidates_skips_vague_pattern_without_behavior(temp_pro
         summary="When fixing bugs, testing occurred.",
         evidence="CRIT-04A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     engine.state._append_event(ev1, str(tmp_path))
     engine.state._append_event(ev2, str(tmp_path))
-    
+
     res = engine.skill_promotion.evaluate_skill_candidates(str(tmp_path))
     assert res["candidates_created"] == 0
 
 
 def test_evaluate_skill_candidates_does_not_duplicate_existing_candidate(temp_project):
     engine, tmp_path = temp_project
-    
+
     # Create an existing proposed candidate
     engine.skills.create_skill_candidate(
         candidate_id="sc_existing",
@@ -471,25 +531,35 @@ def test_evaluate_skill_candidates_does_not_duplicate_existing_candidate(temp_pr
         source_event_ids=["ev_old"],
         project=str(tmp_path),
     )
-    
-    engine.state._save_registry({
-        "concept_critical_fix": {
-            "canonical_name": "critical-fix-characterization",
-            "aliases": [],
-            "status": "validated",
-        }
-    }, str(tmp_path))
-    
+
+    engine.state._save_registry(
+        {
+            "concept_critical_fix": {
+                "canonical_name": "critical-fix-characterization",
+                "aliases": [],
+                "status": "validated",
+            }
+        },
+        str(tmp_path),
+    )
+
     outcomes_file = engine.layout(str(tmp_path)).root / "state" / "outcomes.jsonl"
     outcomes_file.parent.mkdir(parents=True, exist_ok=True)
-    outcomes_file.write_text(json.dumps({
-        "session_id": "session_success_1",
-        "outcome": "success",
-        "retrieved_concepts": ["critical-fix-characterization"],
-        "timestamp": "2026-06-11T00:00:00Z"
-    }) + "\n", encoding="utf-8")
-    
+    outcomes_file.write_text(
+        json.dumps(
+            {
+                "session_id": "session_success_1",
+                "outcome": "success",
+                "retrieved_concepts": ["critical-fix-characterization"],
+                "timestamp": "2026-06-11T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     from oem_knowledge.models import KnowledgeEvent
+
     ev1 = KnowledgeEvent(
         event_id="ev_001",
         timestamp="2026-06-11T00:00:00Z",
@@ -500,7 +570,7 @@ def test_evaluate_skill_candidates_does_not_duplicate_existing_candidate(temp_pr
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-03A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     ev2 = KnowledgeEvent(
         event_id="ev_002",
@@ -512,44 +582,59 @@ def test_evaluate_skill_candidates_does_not_duplicate_existing_candidate(temp_pr
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-04A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     engine.state._append_event(ev1, str(tmp_path))
     engine.state._append_event(ev2, str(tmp_path))
-    
+
     res = engine.skill_promotion.evaluate_skill_candidates(str(tmp_path))
-    
+
     # Duplicate detected, skipped creating a new one (but updates evidence on the proposed one)
     assert res["candidates_created"] == 0
-    
-    loaded = engine.skills.load_skill_candidate("critical-fix-characterization-workflow", str(tmp_path))
+
+    loaded = engine.skills.load_skill_candidate(
+        "critical-fix-characterization-workflow", str(tmp_path)
+    )
     assert loaded is not None
     assert "old evidence" in loaded.evidence
-    assert "When fixing production bugs, start with characterization tests." in loaded.evidence
+    assert (
+        "When fixing production bugs, start with characterization tests."
+        in loaded.evidence
+    )
     assert set(loaded.source_event_ids) == {"ev_old", "ev_001", "ev_002"}
 
 
 def test_evaluate_skill_candidates_does_not_approve_automatically(temp_project):
     engine, tmp_path = temp_project
-    
-    engine.state._save_registry({
-        "concept_cf": {
-            "canonical_name": "critical-fix",
-            "aliases": [],
-            "status": "validated",
-        }
-    }, str(tmp_path))
-    
+
+    engine.state._save_registry(
+        {
+            "concept_cf": {
+                "canonical_name": "critical-fix",
+                "aliases": [],
+                "status": "validated",
+            }
+        },
+        str(tmp_path),
+    )
+
     outcomes_file = engine.layout(str(tmp_path)).root / "state" / "outcomes.jsonl"
     outcomes_file.parent.mkdir(parents=True, exist_ok=True)
-    outcomes_file.write_text(json.dumps({
-        "session_id": "session_success_1",
-        "outcome": "success",
-        "retrieved_concepts": ["critical-fix"],
-        "timestamp": "2026-06-11T00:00:00Z"
-    }) + "\n", encoding="utf-8")
-    
+    outcomes_file.write_text(
+        json.dumps(
+            {
+                "session_id": "session_success_1",
+                "outcome": "success",
+                "retrieved_concepts": ["critical-fix"],
+                "timestamp": "2026-06-11T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     from oem_knowledge.models import KnowledgeEvent
+
     ev1 = KnowledgeEvent(
         event_id="ev_1",
         timestamp="2026-06-11T00:00:00Z",
@@ -560,7 +645,7 @@ def test_evaluate_skill_candidates_does_not_approve_automatically(temp_project):
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-03A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     ev2 = KnowledgeEvent(
         event_id="ev_2",
@@ -572,42 +657,54 @@ def test_evaluate_skill_candidates_does_not_approve_automatically(temp_project):
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-04A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     engine.state._append_event(ev1, str(tmp_path))
     engine.state._append_event(ev2, str(tmp_path))
-    
+
     res = engine.skill_promotion.evaluate_skill_candidates(str(tmp_path))
     assert res["candidates_created"] == 1
-    
-    loaded = engine.skills.load_skill_candidate(res["candidates"][0]["slug"], str(tmp_path))
+
+    loaded = engine.skills.load_skill_candidate(
+        res["candidates"][0]["slug"], str(tmp_path)
+    )
     assert loaded.status == "proposed"  # must NOT be approved automatically
 
 
 def test_evaluate_skill_candidates_does_not_modify_agents_md(temp_project):
     engine, tmp_path = temp_project
-    
+
     agents_md = tmp_path / "AGENTS.md"
     agents_md.write_text("# Agents\n", encoding="utf-8")
-    
-    engine.state._save_registry({
-        "concept_cf": {
-            "canonical_name": "critical-fix",
-            "aliases": [],
-            "status": "validated",
-        }
-    }, str(tmp_path))
-    
+
+    engine.state._save_registry(
+        {
+            "concept_cf": {
+                "canonical_name": "critical-fix",
+                "aliases": [],
+                "status": "validated",
+            }
+        },
+        str(tmp_path),
+    )
+
     outcomes_file = engine.layout(str(tmp_path)).root / "state" / "outcomes.jsonl"
     outcomes_file.parent.mkdir(parents=True, exist_ok=True)
-    outcomes_file.write_text(json.dumps({
-        "session_id": "session_success_1",
-        "outcome": "success",
-        "retrieved_concepts": ["critical-fix"],
-        "timestamp": "2026-06-11T00:00:00Z"
-    }) + "\n", encoding="utf-8")
-    
+    outcomes_file.write_text(
+        json.dumps(
+            {
+                "session_id": "session_success_1",
+                "outcome": "success",
+                "retrieved_concepts": ["critical-fix"],
+                "timestamp": "2026-06-11T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     from oem_knowledge.models import KnowledgeEvent
+
     ev1 = KnowledgeEvent(
         event_id="ev_1",
         timestamp="2026-06-11T00:00:00Z",
@@ -618,7 +715,7 @@ def test_evaluate_skill_candidates_does_not_modify_agents_md(temp_project):
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-03A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     ev2 = KnowledgeEvent(
         event_id="ev_2",
@@ -630,37 +727,47 @@ def test_evaluate_skill_candidates_does_not_modify_agents_md(temp_project):
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-04A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     engine.state._append_event(ev1, str(tmp_path))
     engine.state._append_event(ev2, str(tmp_path))
-    
+
     engine.skill_promotion.evaluate_skill_candidates(str(tmp_path))
-    
+
     assert agents_md.read_text(encoding="utf-8") == "# Agents\n"
 
 
 def test_evaluate_skill_candidates_records_promotion_event(temp_project):
     engine, tmp_path = temp_project
-    
-    engine.state._save_registry({
-        "concept_cf": {
-            "canonical_name": "critical-fix",
-            "aliases": [],
-            "status": "validated",
-        }
-    }, str(tmp_path))
-    
+
+    engine.state._save_registry(
+        {
+            "concept_cf": {
+                "canonical_name": "critical-fix",
+                "aliases": [],
+                "status": "validated",
+            }
+        },
+        str(tmp_path),
+    )
+
     outcomes_file = engine.layout(str(tmp_path)).root / "state" / "outcomes.jsonl"
     outcomes_file.parent.mkdir(parents=True, exist_ok=True)
-    outcomes_file.write_text(json.dumps({
-        "session_id": "session_success_1",
-        "outcome": "success",
-        "retrieved_concepts": ["critical-fix"],
-        "timestamp": "2026-06-11T00:00:00Z"
-    }) + "\n", encoding="utf-8")
-    
+    outcomes_file.write_text(
+        json.dumps(
+            {
+                "session_id": "session_success_1",
+                "outcome": "success",
+                "retrieved_concepts": ["critical-fix"],
+                "timestamp": "2026-06-11T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     from oem_knowledge.models import KnowledgeEvent
+
     ev1 = KnowledgeEvent(
         event_id="ev_1",
         timestamp="2026-06-11T00:00:00Z",
@@ -671,7 +778,7 @@ def test_evaluate_skill_candidates_records_promotion_event(temp_project):
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-03A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     ev2 = KnowledgeEvent(
         event_id="ev_2",
@@ -683,16 +790,18 @@ def test_evaluate_skill_candidates_records_promotion_event(temp_project):
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-04A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     engine.state._append_event(ev1, str(tmp_path))
     engine.state._append_event(ev2, str(tmp_path))
-    
+
     res = engine.skill_promotion.evaluate_skill_candidates(str(tmp_path))
-    
+
     layout = engine.layout(str(tmp_path))
     assert layout.skill_promotions_path.exists()
-    lines = layout.skill_promotions_path.read_text(encoding="utf-8").strip().splitlines()
+    lines = (
+        layout.skill_promotions_path.read_text(encoding="utf-8").strip().splitlines()
+    )
     assert len(lines) == 1
     evt = json.loads(lines[0])
     assert evt["slug"] == res["candidates"][0]["slug"]
@@ -701,25 +810,35 @@ def test_evaluate_skill_candidates_records_promotion_event(temp_project):
 
 def test_rejected_candidate_is_not_immediately_recreated(temp_project):
     engine, tmp_path = temp_project
-    
-    engine.state._save_registry({
-        "concept_cf": {
-            "canonical_name": "critical-fix",
-            "aliases": [],
-            "status": "validated",
-        }
-    }, str(tmp_path))
-    
+
+    engine.state._save_registry(
+        {
+            "concept_cf": {
+                "canonical_name": "critical-fix",
+                "aliases": [],
+                "status": "validated",
+            }
+        },
+        str(tmp_path),
+    )
+
     outcomes_file = engine.layout(str(tmp_path)).root / "state" / "outcomes.jsonl"
     outcomes_file.parent.mkdir(parents=True, exist_ok=True)
-    outcomes_file.write_text(json.dumps({
-        "session_id": "session_success_1",
-        "outcome": "success",
-        "retrieved_concepts": ["critical-fix"],
-        "timestamp": "2026-06-11T00:00:00Z"
-    }) + "\n", encoding="utf-8")
-    
+    outcomes_file.write_text(
+        json.dumps(
+            {
+                "session_id": "session_success_1",
+                "outcome": "success",
+                "retrieved_concepts": ["critical-fix"],
+                "timestamp": "2026-06-11T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     from oem_knowledge.models import KnowledgeEvent
+
     ev1 = KnowledgeEvent(
         event_id="ev_1",
         timestamp="2026-06-11T00:00:00Z",
@@ -730,7 +849,7 @@ def test_rejected_candidate_is_not_immediately_recreated(temp_project):
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-03A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     ev2 = KnowledgeEvent(
         event_id="ev_2",
@@ -742,18 +861,18 @@ def test_rejected_candidate_is_not_immediately_recreated(temp_project):
         summary="When fixing production bugs, start with characterization tests.",
         evidence="CRIT-04A",
         confidence=4,
-        source="chat"
+        source="chat",
     )
     engine.state._append_event(ev1, str(tmp_path))
     engine.state._append_event(ev2, str(tmp_path))
-    
+
     # First evaluate: creates candidate
     res = engine.skill_promotion.evaluate_skill_candidates(str(tmp_path))
     slug = res["candidates"][0]["slug"]
-    
+
     # Reject it
     engine.skills.update_skill_candidate_status(slug, "rejected", str(tmp_path))
-    
+
     # Evaluate again: must not recreate it
     res2 = engine.skill_promotion.evaluate_skill_candidates(str(tmp_path))
     assert res2["candidates_created"] == 0
@@ -808,14 +927,16 @@ def test_skills_approve_writes_project_skill(temp_project):
         rationale="testing approve",
         project=str(tmp_path),
     )
-    
-    cand = engine.skills.update_skill_candidate_status("approve-workflow", "approved", str(tmp_path))
+
+    cand = engine.skills.update_skill_candidate_status(
+        "approve-workflow", "approved", str(tmp_path)
+    )
     assert cand.status == "approved"
-    
+
     layout = engine.layout(str(tmp_path))
     approved_file = layout.skills_dir / "approve-workflow.md"
     assert approved_file.exists()
-    
+
     content = approved_file.read_text(encoding="utf-8")
     assert "source_type: oem_project_skill" in content
     assert "status: approved" in content
@@ -837,16 +958,21 @@ def test_skills_approve_records_promotion_event(temp_project):
         rationale="testing promo",
         project=str(tmp_path),
     )
-    
-    engine.skills.update_skill_candidate_status("promo-event-workflow", "approved", str(tmp_path))
+
+    engine.skills.update_skill_candidate_status(
+        "promo-event-workflow", "approved", str(tmp_path)
+    )
     layout = engine.layout(str(tmp_path))
     promotions_file = layout.skill_promotions_path
-    
+
     assert promotions_file.exists()
     lines = promotions_file.read_text(encoding="utf-8").strip().splitlines()
     # At least two events (proposed, then approved)
     events = [json.loads(line) for line in lines]
-    assert any(e["slug"] == "promo-event-workflow" and e["new_status"] == "approved" for e in events)
+    assert any(
+        e["slug"] == "promo-event-workflow" and e["new_status"] == "approved"
+        for e in events
+    )
 
 
 def test_skills_reject_updates_status_without_deleting_evidence(temp_project):
@@ -861,11 +987,13 @@ def test_skills_reject_updates_status_without_deleting_evidence(temp_project):
         rationale="testing reject",
         project=str(tmp_path),
     )
-    
-    cand = engine.skills.update_skill_candidate_status("reject-workflow", "rejected", str(tmp_path))
+
+    cand = engine.skills.update_skill_candidate_status(
+        "reject-workflow", "rejected", str(tmp_path)
+    )
     assert cand.status == "rejected"
     assert cand.evidence == ["Evidence R"]
-    
+
     loaded = engine.skills.load_skill_candidate("reject-workflow", str(tmp_path))
     assert loaded.status == "rejected"
     assert loaded.evidence == ["Evidence R"]
@@ -883,10 +1011,12 @@ def test_skills_defer_updates_status(temp_project):
         rationale="testing defer",
         project=str(tmp_path),
     )
-    
-    cand = engine.skills.update_skill_candidate_status("defer-workflow", "deferred", str(tmp_path))
+
+    cand = engine.skills.update_skill_candidate_status(
+        "defer-workflow", "deferred", str(tmp_path)
+    )
     assert cand.status == "deferred"
-    
+
     loaded = engine.skills.load_skill_candidate("defer-workflow", str(tmp_path))
     assert loaded.status == "deferred"
 
@@ -895,7 +1025,7 @@ def test_skills_approve_does_not_modify_agents_md(temp_project):
     engine, tmp_path = temp_project
     agents_md = tmp_path / "AGENTS.md"
     agents_md.write_text("# Agent workflow\n", encoding="utf-8")
-    
+
     engine.skills.create_skill_candidate(
         candidate_id="sc_agents_1",
         slug="agents-workflow",
@@ -906,8 +1036,10 @@ def test_skills_approve_does_not_modify_agents_md(temp_project):
         rationale="testing agents",
         project=str(tmp_path),
     )
-    
-    engine.skills.update_skill_candidate_status("agents-workflow", "approved", str(tmp_path))
+
+    engine.skills.update_skill_candidate_status(
+        "agents-workflow", "approved", str(tmp_path)
+    )
     assert agents_md.read_text(encoding="utf-8") == "# Agent workflow\n"
 
 
@@ -923,28 +1055,36 @@ def test_approved_skill_is_searchable_but_not_ingestion_eligible(temp_project):
         rationale="testing searchable",
         project=str(tmp_path),
     )
-    
-    engine.skills.update_skill_candidate_status("searchable-workflow", "approved", str(tmp_path))
-    
+
+    engine.skills.update_skill_candidate_status(
+        "searchable-workflow", "approved", str(tmp_path)
+    )
+
     # Run search indexing
     index_res = engine.search.index_all(force=True)
     assert index_res["status"] == "success"
-    
+
     # Verify searchable in database
     search_res = engine.search.search("Searchable Workflow", k=1)
     assert len(search_res) > 0
     match = search_res[0]
-    
+
     assert match["metadata"]["source_type"] == "oem_skill"
-    assert is_ingestion_eligible(engine.layout(str(tmp_path)).skills_dir / "searchable-workflow.md") is False
+    assert (
+        is_ingestion_eligible(
+            engine.layout(str(tmp_path)).skills_dir / "searchable-workflow.md"
+        )
+        is False
+    )
 
 
 def test_mcp_skill_candidates_returns_clean_markdown(temp_project):
     from fastmcp import FastMCP
     from oem_knowledge.server import mount_tools
+
     mcp = FastMCP("test_mcp")
     mount_tools(mcp)
-    
+
     engine, tmp_path = temp_project
     # Create candidate
     engine.skills.create_skill_candidate(
@@ -957,9 +1097,12 @@ def test_mcp_skill_candidates_returns_clean_markdown(temp_project):
         rationale="testing mcp",
         project=str(tmp_path),
     )
-    
+
     import asyncio
-    res = asyncio.run(mcp.call_tool("knowledge_skill_candidates", {"project": str(tmp_path)}))
+
+    res = asyncio.run(
+        mcp.call_tool("knowledge_skill_candidates", {"project": str(tmp_path)})
+    )
     res_str = res.content[0].text
     assert "mcp-workflow" in res_str
     assert "Mcp Workflow" in res_str
@@ -968,7 +1111,7 @@ def test_mcp_skill_candidates_returns_clean_markdown(temp_project):
 
 def test_agent_notification_mentions_high_confidence_candidate(temp_project):
     engine, tmp_path = temp_project
-    
+
     # Create high confidence candidate (evidence >= 3)
     engine.skills.create_skill_candidate(
         candidate_id="sc_high_1",
@@ -980,16 +1123,28 @@ def test_agent_notification_mentions_high_confidence_candidate(temp_project):
         rationale="testing high confidence",
         project=str(tmp_path),
     )
-    
+
     # Mock reflect_session to return success
     def mock_reflect(*args, **kwargs):
-        return {"status": "success", "knowledge_events": [], "report_path": str(tmp_path / "report.md")}
-    
+        return {
+            "status": "success",
+            "knowledge_events": [],
+            "report_path": str(tmp_path / "report.md"),
+        }
+
     from unittest.mock import patch
-    with patch("oem_knowledge.services.reflection.ReflectionService.reflect_session", new=mock_reflect):
-        res = engine.session_commit(project=str(tmp_path), conversation_text="test", update_index=False)
+
+    with patch(
+        "oem_knowledge.services.reflection.ReflectionService.reflect_session",
+        new=mock_reflect,
+    ):
+        res = engine.session_commit(
+            project=str(tmp_path), conversation_text="test", update_index=False
+        )
         assert res.get("notification") is not None
-        assert "OEM noticed a repeated successful workflow pattern" in res["notification"]
+        assert (
+            "OEM noticed a repeated successful workflow pattern" in res["notification"]
+        )
         assert "High Conf Workflow" in res["notification"]
         assert "oem skills approve high-conf-workflow" in res["notification"]
 
@@ -1006,13 +1161,17 @@ def test_skills_approve_rejected_requires_force(temp_project):
         rationale="testing transition",
         project=str(tmp_path),
     )
-    
+
     # Reject it first
-    engine.skills.update_skill_candidate_status("transition-workflow", "rejected", str(tmp_path))
-    
+    engine.skills.update_skill_candidate_status(
+        "transition-workflow", "rejected", str(tmp_path)
+    )
+
     # Trying to approve without force must raise ValueError
     with pytest.raises(ValueError) as exc:
-        engine.skills.update_skill_candidate_status("transition-workflow", "approved", str(tmp_path), force=False)
+        engine.skills.update_skill_candidate_status(
+            "transition-workflow", "approved", str(tmp_path), force=False
+        )
     assert "Cannot transition from rejected to approved" in str(exc.value)
 
 
@@ -1028,35 +1187,55 @@ def test_skills_approve_rejected_with_force_records_event(temp_project):
         rationale="testing transition again",
         project=str(tmp_path),
     )
-    
-    engine.skills.update_skill_candidate_status("transition-workflow-2", "rejected", str(tmp_path))
-    
+
+    engine.skills.update_skill_candidate_status(
+        "transition-workflow-2", "rejected", str(tmp_path)
+    )
+
     # Approve with force
-    cand = engine.skills.update_skill_candidate_status("transition-workflow-2", "approved", str(tmp_path), force=True)
+    cand = engine.skills.update_skill_candidate_status(
+        "transition-workflow-2", "approved", str(tmp_path), force=True
+    )
     assert cand.status == "approved"
-    
+
     layout = engine.layout(str(tmp_path))
     promotions_file = layout.skill_promotions_path
     lines = promotions_file.read_text(encoding="utf-8").strip().splitlines()
     events = [json.loads(line) for line in lines]
-    assert any(e["slug"] == "transition-workflow-2" and e["new_status"] == "approved" for e in events)
+    assert any(
+        e["slug"] == "transition-workflow-2" and e["new_status"] == "approved"
+        for e in events
+    )
 
 
 def test_skill_notification_failure_does_not_break_session_commit(temp_project):
     engine, tmp_path = temp_project
-    
+
     # Mock list_skill_candidates to raise an exception
     def mock_list(*args, **kwargs):
         raise RuntimeError("database crash simulation")
-        
+
     from unittest.mock import patch
-    with patch("oem_knowledge.services.skills.SkillService.list_skill_candidates", new=mock_list):
+
+    with patch(
+        "oem_knowledge.services.skills.SkillService.list_skill_candidates",
+        new=mock_list,
+    ):
         # Mock reflect_session to return success
         def mock_reflect(*args, **kwargs):
-            return {"status": "success", "knowledge_events": [], "report_path": str(tmp_path / "report.md")}
-        
-        with patch("oem_knowledge.services.reflection.ReflectionService.reflect_session", new=mock_reflect):
-            res = engine.session_commit(project=str(tmp_path), conversation_text="test", update_index=False)
+            return {
+                "status": "success",
+                "knowledge_events": [],
+                "report_path": str(tmp_path / "report.md"),
+            }
+
+        with patch(
+            "oem_knowledge.services.reflection.ReflectionService.reflect_session",
+            new=mock_reflect,
+        ):
+            res = engine.session_commit(
+                project=str(tmp_path), conversation_text="test", update_index=False
+            )
             assert res.get("status") == "success"
             assert res.get("notification") is None
 
@@ -1064,13 +1243,19 @@ def test_skill_notification_failure_does_not_break_session_commit(temp_project):
 def test_mcp_skill_candidate_approve_missing_slug_returns_clean_error(temp_project):
     from fastmcp import FastMCP
     from oem_knowledge.server import mount_tools
+
     mcp = FastMCP("test_mcp")
     mount_tools(mcp)
-    
+
     engine, tmp_path = temp_project
-    
+
     import asyncio
-    res = asyncio.run(mcp.call_tool("knowledge_skill_candidate_approve", {"slug": "", "project": str(tmp_path)}))
+
+    res = asyncio.run(
+        mcp.call_tool(
+            "knowledge_skill_candidate_approve", {"slug": "", "project": str(tmp_path)}
+        )
+    )
     res_str = res.content[0].text
     assert '"status": "error"' in res_str
     assert "Slug is required" in res_str
@@ -1092,7 +1277,11 @@ def test_skill_candidate_with_structured_sections_in_markdown(temp_project):
         rationale="Structured approach reduces errors.",
         concepts=["concept_yaml_templates", "concept_workflow_design"],
         tools=["yamllint", "pydantic"],
-        best_practices=["Define schema first", "Validate with tests", "Document fields"],
+        best_practices=[
+            "Define schema first",
+            "Validate with tests",
+            "Document fields",
+        ],
         triggers=["yaml template", "workflow design", "structured config"],
         created_at="2026-07-23T00:00:00Z",
         updated_at="2026-07-23T00:00:00Z",
@@ -1232,7 +1421,9 @@ def test_create_skill_candidate_with_structured_sections(temp_project):
     assert "- structured task" in content
 
     # Round-trip: load back from disk
-    loaded = engine.skills.load_skill_candidate("full-structured-workflow", str(tmp_path))
+    loaded = engine.skills.load_skill_candidate(
+        "full-structured-workflow", str(tmp_path)
+    )
     assert loaded is not None
     assert loaded.concepts == ["concept_main", "concept_sub"]
     assert loaded.tools == ["docker", "kubectl"]
@@ -1268,7 +1459,9 @@ def test_create_skill_from_template_with_structured_sections(temp_project):
     assert "## Triggers" in content
     assert "- tpl trigger" in content
 
-    loaded = engine.skills.load_skill_candidate("template-structured-workflow", str(tmp_path))
+    loaded = engine.skills.load_skill_candidate(
+        "template-structured-workflow", str(tmp_path)
+    )
     assert loaded is not None
     assert loaded.concepts == ["concept_tpl"]
     assert loaded.tools == ["tool_tpl"]
@@ -1334,5 +1527,3 @@ def test_approved_skill_omits_empty_structured_sections(temp_project):
     assert "## Tools" not in output
     assert "## Best Practices" not in output
     assert "## Triggers" not in output
-
-

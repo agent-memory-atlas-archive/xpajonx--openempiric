@@ -20,7 +20,14 @@ def test_oem_debug_waits_and_forwards_cli_args(monkeypatch):
         calls.append(("target", tuple(sys.argv)))
 
     debug._run_debug_target(
-        ["--listen", "localhost:4321", "--log-to", "/tmp/oem-debug", "doctor", "--json"],
+        [
+            "--listen",
+            "localhost:4321",
+            "--log-to",
+            "/tmp/oem-debug",
+            "doctor",
+            "--json",
+        ],
         program_name="oem-debug",
         target_argv0="oem",
         target_label="oem",

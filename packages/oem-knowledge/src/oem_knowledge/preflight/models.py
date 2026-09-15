@@ -71,4 +71,7 @@ class MemoryMetadata:
     title: str
     source_path: str | None
     snippet: str | None = None
-
+    memory_type: str | None = None
+    scope: str | None = None
+    timestamp: str | None = None
+    event_id: str | None = None

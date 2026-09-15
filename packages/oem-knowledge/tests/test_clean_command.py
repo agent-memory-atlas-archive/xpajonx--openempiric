@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 
 import oem_knowledge.clean as clean_module
-from oem_knowledge.clean import analyze_cleanliness, analyze_project, apply_cleanups, create_clean_backup
+from oem_knowledge.clean import (
+    analyze_cleanliness,
+    analyze_project,
+    apply_cleanups,
+    create_clean_backup,
+)
 from oem_knowledge.cli.parser import _setup_parser
 
 
@@ -170,7 +175,9 @@ def test_clean_backup_preserves_relative_paths(tmp_path):
 
     backup = create_clean_backup(tmp_path, "20260609-120000")
 
-    assert (backup.backup_dir / "wiki" / "nested" / "concept_001.md").read_text(encoding="utf-8") == "# Concept 001\n"
+    assert (backup.backup_dir / "wiki" / "nested" / "concept_001.md").read_text(
+        encoding="utf-8"
+    ) == "# Concept 001\n"
     assert not (backup.backup_dir / "concept_001.md").exists()
 
 
@@ -237,7 +244,9 @@ def test_clean_backup_failure_aborts_apply(tmp_path, monkeypatch):
 
     monkeypatch.setattr(clean_module, "create_clean_backup", fail_backup)
 
-    applied = apply_cleanups(tmp_path, analyze_cleanliness(tmp_path, "all"), backup=True)
+    applied = apply_cleanups(
+        tmp_path, analyze_cleanliness(tmp_path, "all"), backup=True
+    )
 
     assert applied["status"] == "error"
     assert applied["report_path"] is None

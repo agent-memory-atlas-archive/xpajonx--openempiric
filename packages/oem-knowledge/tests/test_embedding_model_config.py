@@ -106,7 +106,9 @@ def test_dry_run_reports_open_store_without_writing_or_resetting(tmp_path, monke
 
 def test_warmup_if_needed_uses_selected_model_cache_path(tmp_path, monkeypatch):
     home = tmp_path / "home"
-    cache_path = home / ".cache" / "fastembed" / "models--qdrant--bge-large-en-v1.5-onnx-q"
+    cache_path = (
+        home / ".cache" / "fastembed" / "models--qdrant--bge-large-en-v1.5-onnx-q"
+    )
     cache_path.mkdir(parents=True)
     install_recording_fastembed(monkeypatch, fail_local=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
@@ -129,18 +131,24 @@ def test_indexed_embeddings_record_model_and_dimension(tmp_path, monkeypatch):
 
     result = engine.search.index_all(force=True, quiet=True)
     rows = engine.search.vector_store.all_chunks()
-    row = next(row for row in rows if row["metadata"].get("source", "").endswith("note.md"))
+    row = next(
+        row for row in rows if row["metadata"].get("source", "").endswith("note.md")
+    )
 
     assert result["status"] == "success"
     assert row["metadata"]["embedding_model"] == DEFAULT_EMBEDDING_MODEL
     assert row["metadata"]["embedding_dimension"] == 3
 
 
-def test_incompatible_and_legacy_vectors_keep_sparse_search(tmp_path, monkeypatch, caplog):
+def test_incompatible_and_legacy_vectors_keep_sparse_search(
+    tmp_path, monkeypatch, caplog
+):
     install_recording_fastembed(monkeypatch, dimension=3)
     engine = KnowledgeEngine(project_path=tmp_path)
     engine.search.set_retrieval_mode("hybrid")
-    monkeypatch.setattr(engine.search, "embed", lambda texts: [[1.0, 0.0, 0.0] for _ in texts])
+    monkeypatch.setattr(
+        engine.search, "embed", lambda texts: [[1.0, 0.0, 0.0] for _ in texts]
+    )
     store = engine.search.vector_store
     base = {"source": "test", "created_at": "0", "importance": "medium"}
     store.upsert(
@@ -180,7 +188,9 @@ def test_concept_event_embeddings_record_model_and_dimension(tmp_path, monkeypat
     monkeypatch.setattr(
         engine.state,
         "get_events",
-        lambda **kwargs: [{"event_id": "e1", "summary": "Target event", "event_type": "decision"}],
+        lambda **kwargs: [
+            {"event_id": "e1", "summary": "Target event", "event_type": "decision"}
+        ],
     )
 
     assert engine.search.index_concept_events("concept-1") == 1

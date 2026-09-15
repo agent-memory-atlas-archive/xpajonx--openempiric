@@ -32,7 +32,9 @@ def test_decorate_session_result_preserves_message_and_cleans_map(tmp_path):
     session_id = "workflow-contract"
     SESSION_TO_PROJECT[session_id] = tmp_path
     normal = {"status": "success", "message": "display", "custom": 1}
-    result = _decorate_session_result(normal, tmp_path, session_id, "knowledge_session_end")
+    result = _decorate_session_result(
+        normal, tmp_path, session_id, "knowledge_session_end"
+    )
     assert result["message"] == "display"
     assert result["project_root"] == str(tmp_path)
     assert result["memory_root"] == str(tmp_path / ".oem")
@@ -40,8 +42,12 @@ def test_decorate_session_result_preserves_message_and_cleans_map(tmp_path):
     assert session_id not in SESSION_TO_PROJECT
 
     deprecated = {"status": "partial", "message": "same", "warnings": []}
-    result = _decorate_session_result(deprecated, tmp_path, session_id, "knowledge_session_commit", True)
-    warning = "knowledge_session_commit is deprecated. Use knowledge_session_end instead."
+    result = _decorate_session_result(
+        deprecated, tmp_path, session_id, "knowledge_session_commit", True
+    )
+    warning = (
+        "knowledge_session_commit is deprecated. Use knowledge_session_end instead."
+    )
     assert result["message"] == "same"
     assert result["deprecated"] is True
     assert result["warnings"].count(warning) == 1
@@ -52,8 +58,14 @@ def test_session_phase_timings_have_stable_keys_and_defaults():
     timer.timings = {"reflection": 1.25, "total": 4.5}
     timings = KnowledgeEngine._build_session_phase_timings(timer)
     assert set(timings) == {
-        "load_state", "reflection", "append_events", "materialization",
-        "search_index", "write_report", "cleanup", "total",
+        "load_state",
+        "reflection",
+        "append_events",
+        "materialization",
+        "search_index",
+        "write_report",
+        "cleanup",
+        "total",
     }
     assert timings["reflection"] == 1.25
     assert timings["total"] == 4.5

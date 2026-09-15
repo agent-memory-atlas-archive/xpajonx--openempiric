@@ -47,9 +47,7 @@ def _normalize_concept_slug(value: str | None) -> str:
 
 def is_suspicious_concept_slug(value: str | None) -> bool:
     slug = _normalize_concept_slug(value)
-    return slug in SUSPICIOUS_CONCEPT_SLUGS or bool(
-        re.fullmatch(r"concept-\d+", slug)
-    )
+    return slug in SUSPICIOUS_CONCEPT_SLUGS or bool(re.fullmatch(r"concept-\d+", slug))
 
 
 def _is_explicit_oem_source_type(source_type: object) -> bool:
@@ -67,7 +65,9 @@ class MaterializationService:
     def __init__(self, engine: KnowledgeEngine):
         self.engine = engine
 
-    def _sync_index(self, canonical_name: str, concept_id: str, project: str | None = None):
+    def _sync_index(
+        self, canonical_name: str, concept_id: str, project: str | None = None
+    ):
         harness = self.engine._resolve_harness(project)
         index_file = harness / "wiki" / "index.md"
         sfs = self.engine._sfs(project)
@@ -104,48 +104,58 @@ class MaterializationService:
             index_file, "\n".join(updated_lines) + "\n", force_allow_truncation=True
         )
 
-    def _write_revision_log(self, file_path: Path, new_content: str, project: str | None = None):
+    def _write_revision_log(
+        self, file_path: Path, new_content: str, project: str | None = None
+    ):
         """Append a revision entry to .oem/wiki/.history.jsonl."""
         sfs = self.engine._sfs(project)
         history_file = self.engine._concepts_dir(project) / ".history.jsonl"
-        
+
         old_content = ""
         if sfs.exists(file_path):
             try:
                 old_content = sfs.read_text(file_path)
             except Exception as e:
-                logger.warning("Failed to read concept file %s for revision log: %s", file_path, e)
-                
+                logger.warning(
+                    "Failed to read concept file %s for revision log: %s", file_path, e
+                )
+
         diff_str = ""
         if old_content:
-            diff_lines = list(difflib.unified_diff(
-                old_content.splitlines(),
-                new_content.splitlines(),
-                fromfile="old_" + file_path.name,
-                tofile="new_" + file_path.name,
-                lineterm=""
-            ))
+            diff_lines = list(
+                difflib.unified_diff(
+                    old_content.splitlines(),
+                    new_content.splitlines(),
+                    fromfile="old_" + file_path.name,
+                    tofile="new_" + file_path.name,
+                    lineterm="",
+                )
+            )
             diff_str = "\n".join(diff_lines)
-            
+
         concept_id = file_path.stem
         m = re.search(r"concept_id:\s*([^\n\r]+)", new_content)
         if m:
             concept_id = m.group(1).strip().strip("\"'")
-            
+
         entry = {
             "concept_id": concept_id,
             "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
             "file_name": file_path.name,
             "diff": diff_str,
-            "content": new_content
+            "content": new_content,
         }
-        
+
         try:
             sfs.append_text(history_file, json.dumps(entry) + "\n")
         except Exception as e:
-            logger.warning("Failed to append entry to history file %s: %s", history_file, e)
+            logger.warning(
+                "Failed to append entry to history file %s: %s", history_file, e
+            )
 
-    def get_concept_history(self, concept_id: str, project: str | None = None) -> list[dict]:
+    def get_concept_history(
+        self, concept_id: str, project: str | None = None
+    ) -> list[dict]:
         """Read all revision log entries for a given concept_id."""
         sfs = self.engine._sfs(project)
         history_file = self.engine._concepts_dir(project) / ".history.jsonl"
@@ -159,7 +169,9 @@ class MaterializationService:
                     if entry.get("concept_id") == concept_id:
                         history.append(entry)
             except Exception as e:
-                logger.warning("Failed to parse history entry in %s: %s", history_file, e)
+                logger.warning(
+                    "Failed to parse history entry in %s: %s", history_file, e
+                )
         return history
 
     def _safe_write_concept_file(
@@ -181,7 +193,9 @@ class MaterializationService:
         sfs = self.engine._sfs(project)
         return sfs.write_text(file_path, content)
 
-    def safe_write_concept_file(self, file_path, content: str, project: str | None = None):
+    def safe_write_concept_file(
+        self, file_path, content: str, project: str | None = None
+    ):
         """Public wrapper for _safe_write_concept_file. Satisfies ConceptFilesProtocol.
 
         Returns True if the write succeeded.
@@ -202,6 +216,7 @@ class MaterializationService:
 
     def materialize_concepts(self, project: str | None = None) -> dict:
         from oem_knowledge.fs import LockTimeoutError
+
         try:
             return self._materialize_concepts_impl(project)
         except LockTimeoutError as e:
@@ -212,7 +227,9 @@ class MaterializationService:
                 "message": f"Lock acquisition failure during materialization: {e}",
             }
 
-    def _materialize_concepts_impl(self, project: str | None = None, force: bool = False) -> dict:
+    def _materialize_concepts_impl(
+        self, project: str | None = None, force: bool = False
+    ) -> dict:
         self.engine._resolve_harness(project)
         sessions_dir = self.engine._sessions_dir(project)
         if not sessions_dir.exists():
@@ -224,6 +241,11 @@ class MaterializationService:
                 "skipped_oem_generated_event_details": [],
                 "skipped_ingestion_noise_events": 0,
                 "skipped_ingestion_noise_event_details": [],
+                "skipped_unassigned_events": 0,
+                "skipped_ambiguous_events": 0,
+                "skipped_unassigned_event_details": [],
+                "skipped_scoped_events": 0,
+                "skipped_scoped_event_details": [],
                 "suspicious_concepts": [],
             }
 
@@ -240,10 +262,16 @@ class MaterializationService:
                 "skipped_oem_generated_event_details": [],
                 "skipped_ingestion_noise_events": 0,
                 "skipped_ingestion_noise_event_details": [],
+                "skipped_unassigned_events": 0,
+                "skipped_ambiguous_events": 0,
+                "skipped_unassigned_event_details": [],
+                "skipped_scoped_events": 0,
+                "skipped_scoped_event_details": [],
                 "suspicious_concepts": [],
             }
 
         from oem_knowledge.fs import FileLock
+
         registry_path = self.engine._registry_path(project)
         lock_path = registry_path.with_suffix(".lock")
 
@@ -254,6 +282,8 @@ class MaterializationService:
             materialized_log = []
             skipped_oem_generated_event_details = []
             skipped_ingestion_noise_event_details = []
+            skipped_unassigned_event_details = []
+            skipped_scoped_event_details = []
             suspicious_concepts = []
 
             # Derive already processed session IDs from the registry, skipping metadata/non-concept keys
@@ -280,9 +310,15 @@ class MaterializationService:
                         if "knowledge_events" in data:
                             knowledge_events = data["knowledge_events"]
                     except json.JSONDecodeError as e:
-                        logger.warning("Corrupt JSON in session file %s: %s", session_file, e)
+                        logger.warning(
+                            "Corrupt JSON in session file %s: %s", session_file, e
+                        )
                     except Exception as e:
-                        logger.warning("Unexpected error parsing JSON in session file %s: %s", session_file, e)
+                        logger.warning(
+                            "Unexpected error parsing JSON in session file %s: %s",
+                            session_file,
+                            e,
+                        )
 
                 if not knowledge_events:
                     continue
@@ -290,22 +326,89 @@ class MaterializationService:
                 registry_updated = True
 
                 for event in knowledge_events:
+                    raw_scope = event.get("scope")
+                    scope = (
+                        str(raw_scope).strip().casefold()
+                        if raw_scope is not None and str(raw_scope).strip()
+                        else "project"
+                    )
+                    if scope != "project":
+                        skipped_scoped_event_details.append(
+                            {
+                                "session_id": session_id,
+                                "event_id": event.get("event_id") or event.get("id"),
+                                "scope": scope,
+                                "reason": "non_project_scope",
+                            }
+                        )
+                        continue
                     if is_ingestion_noise_event(event):
-                        skipped_ingestion_noise_event_details.append({"session_id": session_id, "event_id": event.get("event_id") or event.get("id"), "reason": "ingestion_noise"})
+                        skipped_ingestion_noise_event_details.append(
+                            {
+                                "session_id": session_id,
+                                "event_id": event.get("event_id") or event.get("id"),
+                                "reason": "ingestion_noise",
+                            }
+                        )
                         continue
                     event_id = event.get("event_id") or event.get("id")
                     if event_id:
                         already_materialized = False
                         for cid, cdata in registry.items():
-                            if isinstance(cdata, dict) and event_id in cdata.get("source_event_ids", []):
+                            if isinstance(cdata, dict) and event_id in cdata.get(
+                                "source_event_ids", []
+                            ):
                                 already_materialized = True
                                 break
                         if already_materialized:
-                            logger.info("Event %s already materialized, skipping.", event_id)
+                            logger.info(
+                                "Event %s already materialized, skipping.", event_id
+                            )
                             materialized_log.append(f"skipped_existing: {event_id}")
                             continue
 
-                    concept = event.get("concept", "General Learning")
+                    if "concept_candidates" in event:
+                        candidates = (
+                            [
+                                c.strip()
+                                for c in event.get("concept_candidates", [])
+                                if isinstance(c, str) and c.strip()
+                            ]
+                            if isinstance(event.get("concept_candidates"), list)
+                            else []
+                        )
+                        if len(candidates) != 1:
+                            reason = (
+                                "unassigned_no_concept_candidates"
+                                if not candidates
+                                else "ambiguous_concept_candidates"
+                            )
+                            skipped_unassigned_event_details.append(
+                                {
+                                    "session_id": session_id,
+                                    "event_id": event_id,
+                                    "candidates": candidates,
+                                    "concept": event.get("concept", ""),
+                                    "reason": reason,
+                                    "action": "skipped",
+                                }
+                            )
+                            continue
+                        concept = candidates[0]
+                    else:
+                        concept = event.get("concept", "")
+                        if not isinstance(concept, str) or not concept.strip():
+                            skipped_unassigned_event_details.append(
+                                {
+                                    "session_id": session_id,
+                                    "event_id": event_id,
+                                    "candidates": [],
+                                    "concept": concept,
+                                    "reason": "unassigned_no_concept",
+                                    "action": "skipped",
+                                }
+                            )
+                            continue
                     e_type = event.get("type", "observation").lower()
                     evidence = event.get("evidence", "")
                     source_path = event.get("source_path")
@@ -316,7 +419,9 @@ class MaterializationService:
                     skip_reason = None
                     classification = None
                     if _is_explicit_oem_source_type(source_type):
-                        skip_reason = f"source_type {source_type!r} is OpenEmpiric-generated"
+                        skip_reason = (
+                            f"source_type {source_type!r} is OpenEmpiric-generated"
+                        )
                     elif source_path:
                         classification = classify_source(source_path)
                         if not classification.ingestion_eligible:
@@ -332,7 +437,9 @@ class MaterializationService:
                             ),
                             "source_type": source_type,
                             "classifier_source_type": (
-                                classification.source_type if classification else source_type
+                                classification.source_type
+                                if classification
+                                else source_type
                             ),
                             "reason": skip_reason,
                             "action": "skipped",
@@ -361,7 +468,9 @@ class MaterializationService:
                                 "reason": "system-like slug",
                                 "source": source,
                                 "source_path": (
-                                    str(source_path) if source_path is not None else None
+                                    str(source_path)
+                                    if source_path is not None
+                                    else None
                                 ),
                                 "source_type": source_type,
                                 "action": "flagged",
@@ -377,9 +486,13 @@ class MaterializationService:
                             source_type,
                         )
 
-                    cid, cdata = self.engine.state._resolve_concept(concept, registry, project, reserved_ids)
+                    cid, cdata = self.engine.state._resolve_concept(
+                        concept, registry, project, reserved_ids
+                    )
                     if suspicious_slug:
-                        cdata.setdefault("diagnostics", {})["suspicious_concept_slug"] = True
+                        cdata.setdefault("diagnostics", {})[
+                            "suspicious_concept_slug"
+                        ] = True
 
                     if evidence:
                         cdata["evidence_count"] = cdata.get("evidence_count", 0) + 1
@@ -391,7 +504,9 @@ class MaterializationService:
                         if event_id not in cdata["source_event_ids"]:
                             cdata["source_event_ids"].append(event_id)
 
-                    cdata = self.engine.state.evaluate_concept_status(cdata, e_type, session_id=session_id, fitness_data=fitness_data)
+                    cdata = self.engine.state.evaluate_concept_status(
+                        cdata, e_type, session_id=session_id, fitness_data=fitness_data
+                    )
                     new_status = cdata["status"]
                     registry[cid] = cdata
 
@@ -403,50 +518,80 @@ class MaterializationService:
                                 new_status = "validated"
                         if new_status in ("validated", "canonical", "needs_review"):
                             existing_body = ""
-                            is_new_concept = cid not in initial_registry_keys and cid not in materialized_in_run
-                            
+                            is_new_concept = (
+                                cid not in initial_registry_keys
+                                and cid not in materialized_in_run
+                            )
+
                             retries = 0
                             max_allocation_retries = 3
-                            while is_new_concept and concept_file.exists() and retries < max_allocation_retries:
+                            while (
+                                is_new_concept
+                                and concept_file.exists()
+                                and retries < max_allocation_retries
+                            ):
                                 retries += 1
                                 from oem_knowledge.concept_id import allocate_concept_id
-                                new_cid = allocate_concept_id(registry, concepts_dir, reserved_ids)
+
+                                new_cid = allocate_concept_id(
+                                    registry, concepts_dir, reserved_ids
+                                )
                                 logger.warning(
                                     "Concept ID collision detected for %s. Reallocating to %s (retry %d/%d)",
-                                    cid, new_cid, retries, max_allocation_retries
+                                    cid,
+                                    new_cid,
+                                    retries,
+                                    max_allocation_retries,
                                 )
                                 # Clean up old cid from registry and reserved_ids
                                 if cid in registry:
                                     del registry[cid]
                                 if cid in reserved_ids:
                                     reserved_ids.remove(cid)
-                                    
+
                                 cid = new_cid
                                 cdata["concept_id"] = cid
                                 registry[cid] = cdata
                                 reserved_ids.add(cid)
                                 concept_file = concepts_dir / f"{cid}.md"
-                                
+
                             if is_new_concept and concept_file.exists():
-                                from oem_knowledge.concept_id import ConceptIdCollisionError
+                                from oem_knowledge.concept_id import (
+                                    ConceptIdCollisionError,
+                                )
+
                                 raise ConceptIdCollisionError(
                                     message=f"Concept ID collision: wiki file {concept_file} already exists for new concept {cid}",
                                     concept_id=cid,
                                     target_path=concept_file,
                                     in_registry=False,
                                     in_wiki=True,
-                                    suggested_next_id=None
+                                    suggested_next_id=None,
                                 )
                             is_new_file = not concept_file.exists()
                             if not is_new_file:
                                 try:
                                     text = concept_file.read_text(encoding="utf-8")
-                                    parsed = parse_frontmatter(text, source_path=str(concept_file))
-                                    existing_body = parsed.body.strip() if parsed.metadata else text.strip()
+                                    parsed = parse_frontmatter(
+                                        text, source_path=str(concept_file)
+                                    )
+                                    existing_body = (
+                                        parsed.body.strip()
+                                        if parsed.metadata
+                                        else text.strip()
+                                    )
                                 except Exception as e:
-                                    logger.warning("Failed to read existing concept file %s: %s", concept_file, e)
+                                    logger.warning(
+                                        "Failed to read existing concept file %s: %s",
+                                        concept_file,
+                                        e,
+                                    )
 
-                            learning = f"- **{e_type.title()}**: {evidence}" if evidence else ""
+                            learning = (
+                                f"- **{e_type.title()}**: {evidence}"
+                                if evidence
+                                else ""
+                            )
                             if is_new_file:
                                 if new_status == "needs_review":
                                     body = f"# {cdata['canonical_name'].replace('-', ' ').title()}\n\nThis concept requires review due to repeated session failures.\n\n## Learnings\n{learning}\n"
@@ -469,7 +614,9 @@ source_event_ids: {json.dumps(cdata.get("source_event_ids", []))}
 ---
 {body}"""
 
-                            self._safe_write_concept_file(concept_file, concept_content, project)
+                            self._safe_write_concept_file(
+                                concept_file, concept_content, project
+                            )
                             self._log_action(
                                 f"Ingest | Materialized concept {cid} ({cdata['canonical_name']}) as {new_status}",
                                 project,
@@ -497,8 +644,16 @@ source_event_ids: {json.dumps(cdata.get("source_event_ids", []))}
                                 f"{cid} ({cdata['canonical_name']}) = {new_status} (not materialized)"
                             )
                     except Exception as e:
-                        logger.error("Failed to materialize/write concept file %s: %s", concept_file, e)
-                        return {"status": "error", "failed_step": "materialization", "message": f"Failed to write concept file {concept_file.name}: {e}"}
+                        logger.error(
+                            "Failed to materialize/write concept file %s: %s",
+                            concept_file,
+                            e,
+                        )
+                        return {
+                            "status": "error",
+                            "failed_step": "materialization",
+                            "message": f"Failed to write concept file {concept_file.name}: {e}",
+                        }
 
             if registry_updated:
                 self.engine.state._save_registry(registry, project, lock=False)
@@ -507,11 +662,14 @@ source_event_ids: {json.dumps(cdata.get("source_event_ids", []))}
         try:
             from oem_knowledge.tools.metrics import update_metrics_file
             from oem_knowledge.engine import find_harness_root, OEM_DIR
+
             p = Path(project or ".").resolve()
             root = find_harness_root(p) or p
-            metrics_file = (root / OEM_DIR / "state" / "metrics.json")
+            metrics_file = root / OEM_DIR / "state" / "metrics.json"
             if materialized_log:
-                update_metrics_file(metrics_file, {"materializations": len(materialized_log)})
+                update_metrics_file(
+                    metrics_file, {"materializations": len(materialized_log)}
+                )
         except Exception as e:
             logger.warning("Failed to emit materializations metrics: %s", e)
 
@@ -520,13 +678,28 @@ source_event_ids: {json.dumps(cdata.get("source_event_ids", []))}
             "materialized": materialized_log,
             "skipped_oem_generated_events": len(skipped_oem_generated_event_details),
             "skipped_oem_generated_event_details": skipped_oem_generated_event_details,
-            "skipped_ingestion_noise_events": len(skipped_ingestion_noise_event_details),
+            "skipped_ingestion_noise_events": len(
+                skipped_ingestion_noise_event_details
+            ),
             "skipped_ingestion_noise_event_details": skipped_ingestion_noise_event_details,
+            "skipped_unassigned_events": sum(
+                d["reason"] == "unassigned_no_concept_candidates"
+                or d["reason"] == "unassigned_no_concept"
+                for d in skipped_unassigned_event_details
+            ),
+            "skipped_ambiguous_events": sum(
+                d["reason"] == "ambiguous_concept_candidates"
+                for d in skipped_unassigned_event_details
+            ),
+            "skipped_unassigned_event_details": skipped_unassigned_event_details,
+            "skipped_scoped_events": len(skipped_scoped_event_details),
+            "skipped_scoped_event_details": skipped_scoped_event_details,
             "suspicious_concepts": suspicious_concepts,
         }
 
     def update_graph(self, project: str | None = None) -> dict:
         from oem_knowledge.fs import LockTimeoutError
+
         try:
             return self._update_graph_impl(project)
         except LockTimeoutError as e:

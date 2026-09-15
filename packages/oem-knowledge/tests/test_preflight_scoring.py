@@ -1,5 +1,67 @@
+from pathlib import Path
+
 from oem_knowledge.memory_ranking import classify_memory_type
+from oem_knowledge.preflight.router import _load_memory_matches
+from oem_knowledge.project_layout import ProjectLayout
 from oem_knowledge.preflight.scoring import _detect_memory_type
+from oem_knowledge.preflight.models import MemoryMetadata
+from oem_knowledge.preflight.scoring import score_memory
+
+
+def test_load_memory_matches_prefers_top_level_metadata(tmp_path):
+    layout = ProjectLayout(Path(tmp_path) / ".oem")
+    warnings = []
+    results = _load_memory_matches(
+        "alpha beta",
+        layout,
+        warnings,
+        retriever=lambda _task, _limit: [
+            {
+                "id": "memory-1",
+                "document": "Section: Alpha\n\nalpha beta details",
+                "memory_type": "top-type",
+                "scope": "top-scope",
+                "timestamp": "top-time",
+                "event_id": "top-event",
+                "source_path": "top-source",
+                "metadata": {
+                    "memory_type": "nested-type",
+                    "scope": "nested-scope",
+                    "timestamp": "nested-time",
+                    "event_id": "nested-event",
+                    "source_path": "nested-source",
+                },
+            }
+        ],
+    )
+
+    assert len(results) == 1
+    match = results[0]
+    assert match.memory_type == "top-type"
+    assert match.scope == "top-scope"
+    assert match.timestamp == "top-time"
+    assert match.event_id == "top-event"
+    assert match.source_path == "top-source"
+
+
+def test_explicit_memory_type_weights_and_defaults():
+    for kind, multiplier in {
+        "preference": 2.5,
+        "technical_handoff": 2.5,
+        "workaround": 2.5,
+        "debug_note": 2.0,
+    }.items():
+        memory = MemoryMetadata(
+            "id", "alpha beta", None, "alpha beta", memory_type=kind
+        )
+        assert score_memory("alpha beta", memory).score == 2.0 * multiplier
+    assert MemoryMetadata("id", "alpha beta", None).scope is None
+    assert (
+        score_memory(
+            "alpha beta", MemoryMetadata("id", "Decision: alpha beta", None)
+        ).score
+        == 6.0
+    )
 
 
 def test_detect_memory_type_first_line_decision_still_works():
@@ -19,11 +81,16 @@ def test_detect_memory_type_markdown_bold_decision_bullet():
 
 
 def test_detect_memory_type_markdown_bold_failure_bullet():
-    assert classify_memory_type("* **Failure**: Do not modify Indonesian essays") == "failure"
+    assert (
+        classify_memory_type("* **Failure**: Do not modify Indonesian essays")
+        == "failure"
+    )
 
 
 def test_detect_memory_type_markdown_bold_outcome_bullet():
-    assert classify_memory_type("- **Outcome**: Successful materialization") == "outcome"
+    assert (
+        classify_memory_type("- **Outcome**: Successful materialization") == "outcome"
+    )
 
 
 def test_detect_memory_type_learnings_section_decision():
@@ -42,16 +109,23 @@ def test_detect_memory_type_learnings_section_outcome():
 
 
 def test_detect_memory_type_multiple_labels_prioritizes_failure_over_decision():
-    content = "- **Decision**: Use main branch.\n- **Failure**: Avoid using draft configs."
+    content = (
+        "- **Decision**: Use main branch.\n- **Failure**: Avoid using draft configs."
+    )
     assert classify_memory_type(content) == "failure"
 
 
 def test_detect_memory_type_ignores_decision_word_in_plain_prose():
-    assert classify_memory_type("The decision tree algorithm is implemented in this file.") == "observation"
+    assert (
+        classify_memory_type("The decision tree algorithm is implemented in this file.")
+        == "observation"
+    )
 
 
 def test_detect_memory_type_ignores_markers_inside_code_fence():
-    content = "Some context\n```text\nDecision: this should be ignored\n```\nNormal text"
+    content = (
+        "Some context\n```text\nDecision: this should be ignored\n```\nNormal text"
+    )
     assert classify_memory_type(content) == "observation"
 
 
@@ -67,7 +141,7 @@ def test_detect_memory_type_supports_indented_bold_bullets():
 
 
 def test_detect_memory_type_ignores_markers_inside_language_code_fence():
-    content = "Outside\n```json\n{\"Failure\": \"example\"}\n```\nOutside"
+    content = 'Outside\n```json\n{"Failure": "example"}\n```\nOutside'
     assert classify_memory_type(content) == "observation"
 
 

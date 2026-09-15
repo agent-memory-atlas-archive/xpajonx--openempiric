@@ -13,7 +13,7 @@ def test_calculate_concept_health():
         "status": "validated",
         "confidence": 3,
         "evidence_count": 4,
-        "failure_count": 0
+        "failure_count": 0,
     }
     score = calculate_concept_health(cdata)
     assert 0.0 <= score <= 100.0

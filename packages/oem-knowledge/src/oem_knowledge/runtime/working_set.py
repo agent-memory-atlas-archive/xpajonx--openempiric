@@ -8,9 +8,29 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
+
+class CheckpointValidationError(ValueError):
+    def __init__(self, missing_fields: list[str]):
+        self.missing_fields = list(missing_fields)
+        super().__init__(
+            f"Checkpoint is missing required fields: {', '.join(self.missing_fields)}"
+        )
+
+
+def checkpoint_readiness(data: dict) -> tuple[str, list[str]]:
+    missing = [
+        field
+        for field in ("goal", "next_action")
+        if not isinstance(data.get(field), str) or not data[field].strip()
+    ]
+    return ("resume_ready", []) if not missing else ("incomplete", missing)
+
+
 class WorkingSet(BaseModel):
     schema_version: int = 1
-    updated_at: str = Field(default_factory=lambda: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+    updated_at: str = Field(
+        default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    )
     workspace_root: str
 
     goal: Optional[str] = None
@@ -50,7 +70,7 @@ class WorkingSetService:
         try:
             content = path.read_text(encoding="utf-8")
             data = json.loads(content)
-            
+
             # Simple migration logic: if schema_version is missing or older (e.g. 0 or version=1), migrate to 1.
             # (Note: we also check 'version' in case of legacy files from developer experiments)
             if "schema_version" not in data:
@@ -58,7 +78,7 @@ class WorkingSetService:
                     data["schema_version"] = data.pop("version")
                 else:
                     data["schema_version"] = 1
-            
+
             return WorkingSet(**data)
         except Exception as e:
             logger.warning("Failed to load working set from %s: %s", path, e)
@@ -66,13 +86,18 @@ class WorkingSetService:
 
     def save(self, ws: WorkingSet) -> None:
         from oem_knowledge.fs import FileLock
+
         path = self._get_path()
         lock_path = path.with_suffix(".lock")
-        
+
         # Conditional write: only save if contents changed (excluding updated_at)
         existing = self.load()
         if existing is not None:
-            fields = ws.__class__.model_fields.keys() if hasattr(ws.__class__, "model_fields") else ws.__fields__.keys()
+            fields = (
+                ws.__class__.model_fields.keys()
+                if hasattr(ws.__class__, "model_fields")
+                else ws.__fields__.keys()
+            )
             changed = False
             for f in fields:
                 if f == "updated_at":
@@ -84,8 +109,8 @@ class WorkingSetService:
                 return
 
         path.parent.mkdir(parents=True, exist_ok=True)
-        ws.updated_at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-        
+        ws.updated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
         with FileLock(lock_path):
             tmp = path.with_name(f".{path.name}.{int(time.time() * 1000000)}.tmp")
             try:
@@ -105,7 +130,7 @@ class WorkingSetService:
         if ws is None:
             workspace_root = str(self.engine.layout().root.parent.resolve())
             ws = WorkingSet(workspace_root=workspace_root)
-            
+
         for k, v in kwargs.items():
             if hasattr(ws, k):
                 val = v
@@ -124,11 +149,11 @@ class WorkingSetService:
         if ws is None:
             workspace_root = str(self.engine.layout().root.parent.resolve())
             ws = WorkingSet(workspace_root=workspace_root)
-            
+
         for k, v in kwargs.items():
             if not hasattr(ws, k):
                 continue
-            
+
             current_val = getattr(ws, k)
             if isinstance(current_val, list):
                 if v is not None:
@@ -137,7 +162,7 @@ class WorkingSetService:
                     for item in new_list:
                         if item not in merged:
                             merged.append(item)
-                    
+
                     # Apply limits
                     if k == "active_files":
                         merged = merged[:20]
@@ -145,7 +170,7 @@ class WorkingSetService:
                         merged = merged[:30]
                     elif k == "active_memory_ids":
                         merged = merged[:50]
-                        
+
                     setattr(ws, k, merged)
             else:
                 if v is not None:
@@ -156,13 +181,17 @@ class WorkingSetService:
 
 def load_working_set(project: str | Path | None = None) -> WorkingSet | None:
     from oem_knowledge.engine import KnowledgeEngine
+
     engine = KnowledgeEngine(project)
     service = WorkingSetService(engine)
     return service.load()
 
 
-def save_working_set(working_set: WorkingSet, project: str | Path | None = None) -> None:
+def save_working_set(
+    working_set: WorkingSet, project: str | Path | None = None
+) -> None:
     from oem_knowledge.engine import KnowledgeEngine
+
     engine = KnowledgeEngine(project)
     service = WorkingSetService(engine)
     service.save(working_set)
@@ -170,6 +199,7 @@ def save_working_set(working_set: WorkingSet, project: str | Path | None = None)
 
 def update_working_set(project: str | Path | None = None, **kwargs) -> WorkingSet:
     from oem_knowledge.engine import KnowledgeEngine
+
     engine = KnowledgeEngine(project)
     service = WorkingSetService(engine)
     return service.update(**kwargs)
@@ -177,6 +207,7 @@ def update_working_set(project: str | Path | None = None, **kwargs) -> WorkingSe
 
 def merge_working_set(project: str | Path | None = None, **kwargs) -> WorkingSet:
     from oem_knowledge.engine import KnowledgeEngine
+
     engine = KnowledgeEngine(project)
     service = WorkingSetService(engine)
     return service.merge(**kwargs)
@@ -185,15 +216,15 @@ def merge_working_set(project: str | Path | None = None, **kwargs) -> WorkingSet
 def get_resume_status(project: str | Path | None = None) -> dict:
     from oem_knowledge.engine import KnowledgeEngine
     from datetime import datetime, timezone
-    
+
     engine = KnowledgeEngine(project)
     harness = engine._resolve_harness(project)
     ws_path = harness / "state" / "working_set.json"
-    
+
     ws_exists = ws_path.exists()
     ws_corrupt = False
     ws = None
-    
+
     if ws_exists:
         try:
             ws = load_working_set(project)
@@ -201,7 +232,7 @@ def get_resume_status(project: str | Path | None = None) -> dict:
                 ws_corrupt = True
         except Exception:
             ws_corrupt = True
-            
+
     # Timestamps
     ws_ts = 0.0
     ws_age = None
@@ -227,7 +258,7 @@ def get_resume_status(project: str | Path | None = None) -> dict:
     # Determine handoff timestamp
     handoff_ts = 0.0
     has_handoff_ts = False
-    
+
     # 1. session-handoff.json
     hj = harness / "session-handoff.json"
     if hj.exists():
@@ -251,7 +282,10 @@ def get_resume_status(project: str | Path | None = None) -> dict:
 
     # 2. session-handoff.md files (only fallback if json didn't provide a timestamp)
     if not has_handoff_ts:
-        for md_file in [harness / "session-handoff.md", harness / "state" / "session-handoff.md"]:
+        for md_file in [
+            harness / "session-handoff.md",
+            harness / "state" / "session-handoff.md",
+        ]:
             if md_file.exists():
                 try:
                     handoff_ts = max(handoff_ts, md_file.stat().st_mtime)
@@ -287,7 +321,15 @@ def get_resume_status(project: str | Path | None = None) -> dict:
     }
 
 
-def create_checkpoint(reason: str, project: str | Path | None = None) -> Path | None:
+def create_checkpoint(
+    reason: str,
+    project: str | Path | None = None,
+    *,
+    goal: str | None = None,
+    active_task: str | None = None,
+    next_action: str | None = None,
+    require_resume_ready: bool = False,
+) -> Path | None:
     from oem_knowledge.engine import KnowledgeEngine
     import json
     from datetime import datetime, timezone
@@ -297,54 +339,79 @@ def create_checkpoint(reason: str, project: str | Path | None = None) -> Path | 
         harness = engine._resolve_harness(project)
         ws_path = harness / "state" / "working_set.json"
 
-        if ws_path.exists():
-            try:
-                data = json.loads(ws_path.read_text(encoding="utf-8"))
-            except Exception:
-                data = {}
-        else:
-            data = {}
+        from oem_knowledge.fs import FileLock
 
-        if "workspace_root" not in data:
-            data["workspace_root"] = str(engine.layout().root.parent.resolve())
-        data["checkpoint_reason"] = reason
-        data["updated_at"] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-
-        # Load session-handoff.json and merge it if it exists
-        handoff_path = harness / "session-handoff.json"
-        if handoff_path.exists():
-            try:
-                handoff_data = json.loads(handoff_path.read_text(encoding="utf-8"))
-                mapping = {
-                    "primary_objective": "goal",
-                    "next_action": "next_action",
-                    "active_work_item": "active_work_item",
-                    "active_topic": "active_topic",
-                    "active_task": "active_task",
-                    "blocked_by": "blocked_by",
-                    "open_questions": "open_questions",
-                    "completed": "completed_items",
-                    "key_decisions": "decisions",
-                }
-                for handoff_field, cp_field in mapping.items():
-                    if handoff_field in handoff_data and handoff_data[handoff_field] is not None:
-                        data[cp_field] = handoff_data[handoff_field]
-            except Exception as e:
-                logger.warning("Failed to merge session-handoff.json into checkpoint: %s", e)
-
+        with FileLock(ws_path.with_suffix(".lock")):
+            loaded = WorkingSetService(engine).load()
+            data = (
+                loaded.model_dump()
+                if loaded and hasattr(loaded, "model_dump")
+                else loaded.dict()
+                if loaded
+                else {}
+            )
+            handoff_path = harness / "session-handoff.json"
+            if handoff_path.exists():
+                try:
+                    handoff_data = json.loads(handoff_path.read_text(encoding="utf-8"))
+                    mapping = {
+                        "primary_objective": "goal",
+                        "next_action": "next_action",
+                        "active_work_item": "active_work_item",
+                        "active_topic": "active_topic",
+                        "active_task": "active_task",
+                        "blocked_by": "blocked_by",
+                        "open_questions": "open_questions",
+                        "completed": "completed_items",
+                        "key_decisions": "decisions",
+                    }
+                    for handoff_field, cp_field in mapping.items():
+                        if (
+                            handoff_field in handoff_data
+                            and handoff_data[handoff_field] is not None
+                        ):
+                            data[cp_field] = handoff_data[handoff_field]
+                except Exception as e:
+                    logger.warning(
+                        "Failed to merge session-handoff.json into checkpoint: %s", e
+                    )
+            for key, value in (
+                ("goal", goal),
+                ("active_task", active_task),
+                ("next_action", next_action),
+            ):
+                if isinstance(value, str) and value.strip():
+                    data[key] = value
+            data["workspace_root"] = str(engine.layout(project).root.parent.resolve())
+            data["checkpoint_reason"] = reason
+            data["updated_at"] = datetime.now(timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            status, missing = checkpoint_readiness(data)
+            if require_resume_ready and status == "incomplete":
+                raise CheckpointValidationError(missing)
         ws = WorkingSet(**data)
-        content = json.dumps(ws.model_dump() if hasattr(ws, "model_dump") else ws.dict(), indent=2) + "\n"
+        content = (
+            json.dumps(
+                ws.model_dump() if hasattr(ws, "model_dump") else ws.dict(), indent=2
+            )
+            + "\n"
+        )
 
         checkpoints_dir = harness / "state" / "checkpoints"
         checkpoints_dir.mkdir(parents=True, exist_ok=True)
 
-        ts_str = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')
+        ts_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
         cp_name = f"checkpoint_{ts_str}.json"
         cp_path = checkpoints_dir / cp_name
 
-        cp_path.write_text(content, encoding="utf-8")
+        tmp = cp_path.with_name(f".{cp_path.name}.tmp")
+        tmp.write_text(content, encoding="utf-8")
+        tmp.replace(cp_path)
         prune_checkpoints(checkpoints_dir)
         return cp_path
+    except CheckpointValidationError:
+        raise
     except Exception as e:
         logger.warning("Failed to create checkpoint: %s", e)
         return None
@@ -362,8 +429,11 @@ def prune_checkpoints(checkpoints_dir: Path) -> None:
                 pass
 
 
-def restore_checkpoint(target: str, project: str | Path | None = None) -> bool:
+def restore_checkpoint(
+    target: str, project: str | Path | None = None, *, force: bool = False
+) -> bool:
     from oem_knowledge.engine import KnowledgeEngine
+
     try:
         engine = KnowledgeEngine(project)
         harness = engine._resolve_harness(project)
@@ -402,12 +472,66 @@ def restore_checkpoint(target: str, project: str | Path | None = None) -> bool:
 
         content = cp_path.read_text(encoding="utf-8")
         data = json.loads(content)
-        WorkingSet(**data)
+        if "schema_version" not in data and "version" in data:
+            data["schema_version"] = data.pop("version")
+        if str(data.get("schema_version", 1)) != "1":
+            return False
+        try:
+            validated = WorkingSet(**data)
+        except Exception:
+            return False
+        project_root = engine.layout(project).root.parent.resolve()
+        if (
+            not data.get("workspace_root")
+            or Path(data["workspace_root"]).resolve() != project_root
+        ):
+            return False
+        if not isinstance(data.get("active_files", []), list):
+            return False
+        for item in data.get("active_files", []):
+            if (
+                not isinstance(item, str)
+                or Path(item).is_absolute()
+                or not (project_root / item).resolve().is_relative_to(project_root)
+            ):
+                return False
+        from datetime import datetime
+        from oem_knowledge.fs import FileLock
 
-        ws_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = ws_path.with_name(f".working_set.json.{int(time.time() * 1000000)}.tmp")
-        tmp.write_text(content, encoding="utf-8")
-        tmp.replace(ws_path)
+        with FileLock(ws_path.with_suffix(".lock")):
+            current = WorkingSetService(engine).load()
+
+            def parsed(value):
+                if not isinstance(value, str):
+                    return None
+                try:
+                    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+                    return datetime.fromisoformat(normalized)
+                except Exception:
+                    return None
+
+            cur_ts, cp_ts = (
+                parsed(current.updated_at) if current else None,
+                parsed(data.get("updated_at", "")),
+            )
+            if not force and cur_ts and cp_ts and cur_ts > cp_ts:
+                return False
+
+            ws_path.parent.mkdir(parents=True, exist_ok=True)
+            normalized_content = (
+                json.dumps(
+                    validated.model_dump()
+                    if hasattr(validated, "model_dump")
+                    else validated.dict(),
+                    indent=2,
+                )
+                + "\n"
+            )
+            tmp = ws_path.with_name(
+                f".working_set.json.{int(time.time() * 1000000)}.tmp"
+            )
+            tmp.write_text(normalized_content, encoding="utf-8")
+            tmp.replace(ws_path)
         return True
     except Exception as e:
         logger.warning("Failed to restore checkpoint: %s", e)
@@ -416,6 +540,7 @@ def restore_checkpoint(target: str, project: str | Path | None = None) -> bool:
 
 def list_checkpoints(project: str | Path | None = None) -> list[dict]:
     from oem_knowledge.engine import KnowledgeEngine
+
     try:
         engine = KnowledgeEngine(project)
         harness = engine._resolve_harness(project)
@@ -428,29 +553,38 @@ def list_checkpoints(project: str | Path | None = None) -> list[dict]:
 
         out = []
         for f in files:
+            data = {}
+            status, missing = checkpoint_readiness(data)
             updated_at = None
             checkpoint_reason = None
             active_work_item = None
             goal = None
             try:
                 data = json.loads(f.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    status, missing = checkpoint_readiness(data)
                 updated_at = data.get("updated_at")
                 checkpoint_reason = data.get("checkpoint_reason")
                 active_work_item = data.get("active_work_item")
                 goal = data.get("goal")
             except Exception:
                 pass
-            
+
             name_id = f.stem[11:] if len(f.stem) > 11 else f.stem
-            out.append({
-                "name": f.name,
-                "name_id": name_id,
-                "path": str(f),
-                "updated_at": updated_at,
-                "checkpoint_reason": checkpoint_reason,
-                "active_work_item": active_work_item,
-                "goal": goal,
-            })
+            out.append(
+                {
+                    "name": f.name,
+                    "name_id": name_id,
+                    "path": str(f),
+                    "updated_at": updated_at,
+                    "checkpoint_reason": checkpoint_reason,
+                    "active_work_item": active_work_item,
+                    "goal": goal,
+                    "checkpoint_status": status,
+                    "missing_fields": missing,
+                    "next_action": data.get("next_action"),
+                }
+            )
         return out
     except Exception:
         return []
@@ -458,6 +592,7 @@ def list_checkpoints(project: str | Path | None = None) -> list[dict]:
 
 def compact_working_set(project: str | Path | None = None) -> bool:
     from oem_knowledge.runtime.working_set import load_working_set, save_working_set
+
     try:
         ws = load_working_set(project)
         if ws is None:
@@ -479,4 +614,3 @@ def compact_working_set(project: str | Path | None = None) -> bool:
     except Exception as e:
         logger.warning("Failed to compact working set: %s", e)
         return False
-

@@ -233,7 +233,7 @@ def test_rebuild_registry_command_log_events_filtered(temp_project):
     assert "ev-cmd" not in valid_concept.get("source_event_ids", [])
 
 
-def test_rebuild_registry_preserves_user_scoped_events(temp_project):
+def test_rebuild_registry_preserves_user_scoped_events(temp_project, monkeypatch):
     """User-scoped events are included when include_user=True but not otherwise."""
     engine = KnowledgeEngine(temp_project)
 
@@ -255,9 +255,8 @@ def test_rebuild_registry_preserves_user_scoped_events(temp_project):
     ]
     _append_events(engine, temp_project, project_events)
 
-    # Write a user-scoped event to the user events file
-    from oem_knowledge.services.state import get_user_events_path
-    user_path = get_user_events_path()
+    # Write a user-scoped event through the user store.
+    monkeypatch.setenv("OEM_USER_ID", "slice-c-user")
     user_event = {
         "event_id": "ev-user-002",
         "timestamp": "2026-07-30T00:00:00Z",
@@ -272,10 +271,7 @@ def test_rebuild_registry_preserves_user_scoped_events(temp_project):
         "schema_version": 1,
         "scope": "user",
     }
-    if user_path:
-        user_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(user_path, "a") as f:
-            f.write(json.dumps(user_event) + "\n")
+    engine.user_store.append_event(user_event)
 
     # Rebuild without user events (default)
     result_default = engine.state.rebuild_registry(str(temp_project))
@@ -283,8 +279,7 @@ def test_rebuild_registry_preserves_user_scoped_events(temp_project):
 
     registry_default = engine.state._load_registry(str(temp_project))
     has_user_concept = any(
-        cdata["canonical_name"] == "user-style"
-        for cdata in registry_default.values()
+        cdata["canonical_name"] == "user-style" for cdata in registry_default.values()
     )
     # Without include_user=True, user-scoped concepts are NOT in the project registry
     assert not has_user_concept, (
@@ -292,8 +287,7 @@ def test_rebuild_registry_preserves_user_scoped_events(temp_project):
     )
     # Project concepts should still be there
     has_proj_concept = any(
-        cdata["canonical_name"] == "project-rule"
-        for cdata in registry_default.values()
+        cdata["canonical_name"] == "project-rule" for cdata in registry_default.values()
     )
     assert has_proj_concept, "Project-scoped concepts should be in the project registry"
 

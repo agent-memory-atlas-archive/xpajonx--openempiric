@@ -662,10 +662,14 @@ def _setup_parser() -> argparse.ArgumentParser:
     checkpoint_restore_p.add_argument("target", type=str, help="Checkpoint index or filename")
     checkpoint_restore_p.add_argument("--project", type=str, default="")
     checkpoint_restore_p.add_argument("--json", action="store_true", help="Output result in raw JSON format")
+    checkpoint_restore_p.add_argument("--force", action="store_true")
     
     checkpoint_create_p = checkpoint_sub.add_parser("create", help="Create a manual working set checkpoint")
     checkpoint_create_p.add_argument("--project", type=str, default="")
     checkpoint_create_p.add_argument("--json", action="store_true", help="Output result in raw JSON format")
+    checkpoint_create_p.add_argument("--goal", type=str)
+    checkpoint_create_p.add_argument("--active-task", type=str)
+    checkpoint_create_p.add_argument("--next-action", type=str)
 
     review_p = sub.add_parser(
         "review",

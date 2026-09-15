@@ -35,7 +35,9 @@ def controlled_sensitive_env(monkeypatch):
     return snapshot_sensitive_env()
 
 
-def run_import_check_in_subprocess(module_name: str, controlled_env: dict[str, str]) -> subprocess.CompletedProcess:
+def run_import_check_in_subprocess(
+    module_name: str, controlled_env: dict[str, str]
+) -> subprocess.CompletedProcess:
     # Build complete environment dict for the subprocess by copying os.environ
     env = os.environ.copy()
     env.update(controlled_env)
@@ -59,39 +61,58 @@ if before != after:
     )
 
 
-def test_import_oem_knowledge_root_does_not_mutate_sensitive_env(controlled_sensitive_env):
+def test_import_oem_knowledge_root_does_not_mutate_sensitive_env(
+    controlled_sensitive_env,
+):
     """Import package root in-process and verify it does not mutate env."""
     import oem_knowledge
+
     assert_sensitive_env_unchanged(controlled_sensitive_env)
 
 
 def test_import_search_service_does_not_mutate_sensitive_env(controlled_sensitive_env):
     """Import search service in an isolated subprocess and verify it does not mutate env."""
-    result = run_import_check_in_subprocess("oem_knowledge.services.search", controlled_sensitive_env)
-    assert result.returncode == 0, f"Subprocess output:\nStdout: {result.stdout}\nStderr: {result.stderr}"
+    result = run_import_check_in_subprocess(
+        "oem_knowledge.services.search", controlled_sensitive_env
+    )
+    assert result.returncode == 0, (
+        f"Subprocess output:\nStdout: {result.stdout}\nStderr: {result.stderr}"
+    )
 
 
 def test_import_vector_store_does_not_mutate_sensitive_env(controlled_sensitive_env):
     """Import vector store in-process and verify it does not mutate env."""
     import oem_knowledge.vector_store
+
     assert_sensitive_env_unchanged(controlled_sensitive_env)
 
 
 def test_import_engine_does_not_mutate_sensitive_env(controlled_sensitive_env):
     """Import engine in an isolated subprocess and verify it does not mutate env."""
-    result = run_import_check_in_subprocess("oem_knowledge.engine", controlled_sensitive_env)
-    assert result.returncode == 0, f"Subprocess output:\nStdout: {result.stdout}\nStderr: {result.stderr}"
+    result = run_import_check_in_subprocess(
+        "oem_knowledge.engine", controlled_sensitive_env
+    )
+    assert result.returncode == 0, (
+        f"Subprocess output:\nStdout: {result.stdout}\nStderr: {result.stderr}"
+    )
 
 
 def test_import_server_does_not_mutate_sensitive_env(controlled_sensitive_env):
     """Import server in an isolated subprocess and verify it does not mutate env."""
-    result = run_import_check_in_subprocess("oem_knowledge.server", controlled_sensitive_env)
-    assert result.returncode == 0, f"Subprocess output:\nStdout: {result.stdout}\nStderr: {result.stderr}"
+    result = run_import_check_in_subprocess(
+        "oem_knowledge.server", controlled_sensitive_env
+    )
+    assert result.returncode == 0, (
+        f"Subprocess output:\nStdout: {result.stdout}\nStderr: {result.stderr}"
+    )
 
 
-def test_reload_search_related_module_does_not_mutate_sensitive_env(controlled_sensitive_env):
+def test_reload_search_related_module_does_not_mutate_sensitive_env(
+    controlled_sensitive_env,
+):
     """Reload search related module and verify env remains unchanged."""
     import oem_knowledge.services.search as search_module
+
     importlib.reload(search_module)
     assert_sensitive_env_unchanged(controlled_sensitive_env)
 
@@ -99,6 +120,7 @@ def test_reload_search_related_module_does_not_mutate_sensitive_env(controlled_s
 def test_build_embedding_runtime_env_does_not_mutate_os_environ(monkeypatch):
     """Verify build_embedding_runtime_env does not mutate global os.environ."""
     from oem_knowledge.engine import build_embedding_runtime_env
+
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
     before = os.environ.get("CUDA_VISIBLE_DEVICES")
 
@@ -111,6 +133,7 @@ def test_build_embedding_runtime_env_does_not_mutate_os_environ(monkeypatch):
 def test_build_embedding_runtime_env_returns_expected_defaults(monkeypatch):
     """Verify build_embedding_runtime_env provides correct fallback defaults."""
     from oem_knowledge.engine import build_embedding_runtime_env
+
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     monkeypatch.delenv("TOKENIZERS_PARALLELISM", raising=False)
 
@@ -123,6 +146,7 @@ def test_build_embedding_runtime_env_returns_expected_defaults(monkeypatch):
 def test_build_embedding_runtime_env_preserves_existing_user_values(monkeypatch):
     """Verify build_embedding_runtime_env preserves pre-existing environment values."""
     from oem_knowledge.engine import build_embedding_runtime_env
+
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
     monkeypatch.setenv("TOKENIZERS_PARALLELISM", "true")
 
@@ -135,6 +159,7 @@ def test_build_embedding_runtime_env_preserves_existing_user_values(monkeypatch)
 def test_apply_oem_process_env_defaults_preserves_existing_user_values(monkeypatch):
     """Verify apply_oem_process_env_defaults does not overwrite pre-existing user environment values."""
     from oem_knowledge.engine import apply_oem_process_env_defaults
+
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")
     monkeypatch.setenv("TOKENIZERS_PARALLELISM", "true")
 

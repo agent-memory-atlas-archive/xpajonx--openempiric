@@ -19,6 +19,7 @@ def _event(event_id="evt-crash-1", summary="Decision: crash-safe append"):
 def test_session_start_recovers_partial_append(tmp_path):
     from oem_knowledge.engine import KnowledgeEngine
     from oem_knowledge.runtime.commit_pipeline import CommitPipeline, prefix_checksum
+
     eng = KnowledgeEngine(project_path=tmp_path / "proj")
     eng.init_project(str(tmp_path / "proj"))
     events_file = eng._events_path(str(tmp_path / "proj"))
@@ -43,6 +44,7 @@ def test_session_start_recovers_partial_append(tmp_path):
 
 def test_session_start_no_intent_no_recovery_keys(tmp_path):
     from oem_knowledge.engine import KnowledgeEngine
+
     eng = KnowledgeEngine(project_path=tmp_path / "proj")
     eng.init_project(str(tmp_path / "proj"))
     result = eng.session_start(str(tmp_path / "proj"))
@@ -53,6 +55,7 @@ def test_session_start_no_intent_no_recovery_keys(tmp_path):
 def test_session_start_clears_completed_append_intent(tmp_path):
     from oem_knowledge.engine import KnowledgeEngine
     from oem_knowledge.runtime.commit_pipeline import CommitPipeline, prefix_checksum
+
     eng = KnowledgeEngine(project_path=tmp_path / "proj")
     eng.init_project(str(tmp_path / "proj"))
     events_file = eng._events_path(str(tmp_path / "proj"))
@@ -75,6 +78,7 @@ def test_session_start_clears_completed_append_intent(tmp_path):
 
 def test_session_end_success_clears_intent(tmp_path):
     from oem_knowledge.engine import KnowledgeEngine
+
     eng = KnowledgeEngine(project_path=tmp_path / "proj")
     eng.init_project(str(tmp_path / "proj"))
     res = eng.session_end(
@@ -84,6 +88,10 @@ def test_session_end_success_clears_intent(tmp_path):
         update_index=False,
     )
     assert res.get("status") in ("success", "partial")
-    intent_path = eng._resolve_harness(str(tmp_path / "proj")) / ".staging" / "intent.json"
+    intent_path = (
+        eng._resolve_harness(str(tmp_path / "proj")) / ".staging" / "intent.json"
+    )
     if res.get("status") == "success":
-        assert not intent_path.exists(), "successful session_end must clear the commit intent"
+        assert not intent_path.exists(), (
+            "successful session_end must clear the commit intent"
+        )

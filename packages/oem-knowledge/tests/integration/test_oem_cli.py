@@ -23,7 +23,7 @@ def test_oem_init(tmp_proj):
     """Verify that 'oem init' creates the .oem structure."""
     with patch.object(sys, "argv", ["oem", "init", tmp_proj]):
         main()
-    
+
     assert (Path(tmp_proj) / ".oem").is_dir()
     assert (Path(tmp_proj) / ".oem" / "wiki").is_dir()
     assert (Path(tmp_proj) / ".oem" / "state").is_dir()
@@ -74,7 +74,9 @@ def test_oem_run(tmp_proj):
     from oem_knowledge.cli import _OEM_RUNTIME_CONTEXT_PATH, _OEM_TEMP_INSTRUCTIONS
 
     with patch("oem_knowledge.cli.subprocess.run") as mock_run:
-        with patch.object(sys, "argv", ["oem", "run", "mock-agent", "--project", tmp_proj]):
+        with patch.object(
+            sys, "argv", ["oem", "run", "mock-agent", "--project", tmp_proj]
+        ):
             # Context file should not exist before run
             assert not _OEM_RUNTIME_CONTEXT_PATH.exists()
             assert not _OEM_TEMP_INSTRUCTIONS.exists()
@@ -109,10 +111,18 @@ def test_oem_run_opencode_fails_when_unconfigured_without_mutating(tmp_proj):
         with patch("pathlib.Path.home", return_value=home_path):
             with patch.dict("os.environ", {"XDG_CONFIG_HOME": ""}):
                 with patch.object(runner, "_OPENCODE_PLUGINS_DIR", plugins_dir):
-                    with patch.object(runner, "_OEM_RUNTIME_CONTEXT_PATH", context_path):
-                        with patch.object(runner, "_OEM_TEMP_INSTRUCTIONS", temp_instructions):
+                    with patch.object(
+                        runner, "_OEM_RUNTIME_CONTEXT_PATH", context_path
+                    ):
+                        with patch.object(
+                            runner, "_OEM_TEMP_INSTRUCTIONS", temp_instructions
+                        ):
                             with patch("oem_knowledge.cli.subprocess.run") as mock_run:
-                                with patch.object(sys, "argv", ["oem", "run", "opencode", "--project", tmp_proj]):
+                                with patch.object(
+                                    sys,
+                                    "argv",
+                                    ["oem", "run", "opencode", "--project", tmp_proj],
+                                ):
                                     with pytest.raises(SystemExit) as exc:
                                         main()
                                     assert exc.value.code == 1
@@ -140,23 +150,38 @@ def test_oem_run_opencode_succeeds_when_configured(tmp_proj):
 
         # Write valid config containing openempiric mcp server
         jsonc_file = opencode_dir / "opencode.jsonc"
-        jsonc_file.write_text(json.dumps({
-            "mcp": {
-                "openempiric": {
-                    "type": "local",
-                    "command": "oem"
-                }
-            }
-        }), encoding="utf-8")
+        jsonc_file.write_text(
+            json.dumps({"mcp": {"openempiric": {"type": "local", "command": "oem"}}}),
+            encoding="utf-8",
+        )
 
         with patch("pathlib.Path.home", return_value=home_path):
             with patch.dict("os.environ", {"XDG_CONFIG_HOME": ""}):
                 with patch.object(runner, "_OPENCODE_PLUGINS_DIR", plugins_dir):
-                    with patch.object(runner, "_OEM_RUNTIME_CONTEXT_PATH", context_path):
-                        with patch.object(runner, "_OEM_TEMP_INSTRUCTIONS", temp_instructions):
-                            with patch("oem_knowledge.runtime.readiness.check_opencode_config_valid", return_value=("success", "")):
-                                with patch("oem_knowledge.cli.subprocess.run") as mock_run:
-                                    with patch.object(sys, "argv", ["oem", "run", "opencode", "--project", tmp_proj]):
+                    with patch.object(
+                        runner, "_OEM_RUNTIME_CONTEXT_PATH", context_path
+                    ):
+                        with patch.object(
+                            runner, "_OEM_TEMP_INSTRUCTIONS", temp_instructions
+                        ):
+                            with patch(
+                                "oem_knowledge.runtime.readiness.check_opencode_config_valid",
+                                return_value=("success", ""),
+                            ):
+                                with patch(
+                                    "oem_knowledge.cli.subprocess.run"
+                                ) as mock_run:
+                                    with patch.object(
+                                        sys,
+                                        "argv",
+                                        [
+                                            "oem",
+                                            "run",
+                                            "opencode",
+                                            "--project",
+                                            tmp_proj,
+                                        ],
+                                    ):
                                         main()
 
         mock_run.assert_called_once()
@@ -170,12 +195,15 @@ def test_oem_run_opencode_succeeds_when_configured(tmp_proj):
 def test_oem_doctor_user_project(tmp_proj):
     """Verify that 'oem doctor' succeeds (exits 0) when run in a user project directory."""
     import os
+
     orig_cwd = os.getcwd()
     os.chdir(tmp_proj)
     temp_home = tempfile.mkdtemp()
     try:
         with patch("pathlib.Path.home", return_value=Path(temp_home)):
-            with patch("oem_knowledge.cli.check_mcp_server", return_value=(True, True, 19, "")):
+            with patch(
+                "oem_knowledge.cli.check_mcp_server", return_value=(True, True, 19, "")
+            ):
                 # Initialize project first
                 with patch.object(sys, "argv", ["oem", "init"]):
                     main()
@@ -222,7 +250,10 @@ def test_oem_warmup_failure_import_error(tmp_proj):
 def test_oem_warmup_success(tmp_proj):
     """Verify that 'oem warmup' succeeds (exits 0 or completes) when fastembed is installed."""
     from unittest.mock import PropertyMock, MagicMock
-    with patch("oem_knowledge.engine.KnowledgeEngine.model", new_callable=PropertyMock) as mock_model:
+
+    with patch(
+        "oem_knowledge.engine.KnowledgeEngine.model", new_callable=PropertyMock
+    ) as mock_model:
         mock_model.return_value = MagicMock()
         with patch.object(sys, "argv", ["oem", "warmup", "--project", tmp_proj]):
             try:
@@ -243,19 +274,33 @@ def test_retrieval_mode_defaults_to_auto(tmp_proj):
 
 def test_oem_doctor_allows_bm25_only_mode(tmp_proj):
     import os
+
     orig_cwd = os.getcwd()
     os.chdir(tmp_proj)
     temp_home = tempfile.mkdtemp()
     try:
         with patch("pathlib.Path.home", return_value=Path(temp_home)):
-            with patch("oem_knowledge.cli.commands.system.check_mcp_server", return_value=(True, True, 19, "")):
-                with patch("oem_knowledge.engine.KnowledgeEngine.embedding_cache_ready", return_value=False):
-                    with patch("oem_knowledge.services.search.SearchService.semantic_dependencies_available", return_value=False):
-                        with patch("oem_knowledge.cli.shutil.which", return_value="/mock/bin"):
+            with patch(
+                "oem_knowledge.cli.commands.system.check_mcp_server",
+                return_value=(True, True, 19, ""),
+            ):
+                with patch(
+                    "oem_knowledge.engine.KnowledgeEngine.embedding_cache_ready",
+                    return_value=False,
+                ):
+                    with patch(
+                        "oem_knowledge.services.search.SearchService.semantic_dependencies_available",
+                        return_value=False,
+                    ):
+                        with patch(
+                            "oem_knowledge.cli.shutil.which", return_value="/mock/bin"
+                        ):
                             # Initialize project first
                             with patch.object(sys, "argv", ["oem", "init"]):
                                 main()
-                            with patch.object(sys, "argv", ["oem", "setup", "opencode"]):
+                            with patch.object(
+                                sys, "argv", ["oem", "setup", "opencode"]
+                            ):
                                 main()
                             with patch.object(sys, "argv", ["oem", "doctor"]):
                                 try:
@@ -275,13 +320,27 @@ def test_oem_doctor_requires_embeddings_for_forced_hybrid(tmp_proj):
         eng.search.set_retrieval_mode("hybrid")
 
         with patch("pathlib.Path.home", return_value=Path(temp_home)):
-            with patch("oem_knowledge.cli.check_mcp_server", return_value=(True, True, 19, "")):
-                with patch("oem_knowledge.engine.KnowledgeEngine.embedding_cache_ready", return_value=False):
-                    with patch("oem_knowledge.services.search.SearchService.semantic_dependencies_available", return_value=False):
-                        with patch("oem_knowledge.cli.shutil.which", return_value="/mock/bin"):
-                            with patch.object(sys, "argv", ["oem", "setup", "opencode"]):
+            with patch(
+                "oem_knowledge.cli.check_mcp_server", return_value=(True, True, 19, "")
+            ):
+                with patch(
+                    "oem_knowledge.engine.KnowledgeEngine.embedding_cache_ready",
+                    return_value=False,
+                ):
+                    with patch(
+                        "oem_knowledge.services.search.SearchService.semantic_dependencies_available",
+                        return_value=False,
+                    ):
+                        with patch(
+                            "oem_knowledge.cli.shutil.which", return_value="/mock/bin"
+                        ):
+                            with patch.object(
+                                sys, "argv", ["oem", "setup", "opencode"]
+                            ):
                                 main()
-                            with patch.object(sys, "argv", ["oem", "doctor", "--project", tmp_proj]):
+                            with patch.object(
+                                sys, "argv", ["oem", "doctor", "--project", tmp_proj]
+                            ):
                                 with pytest.raises(SystemExit) as exc_info:
                                     main()
                                 assert exc_info.value.code == 1

@@ -8,6 +8,7 @@ from pathlib import Path
 @pytest.fixture(autouse=True)
 def _reset_identity_cache():
     from oem_knowledge.services import state
+
     state._GIT_IDENTITY_CACHE.update({"checked": False, "value": None})
     yield
     state._GIT_IDENTITY_CACHE.update({"checked": False, "value": None})
@@ -19,11 +20,13 @@ class TestResolveUserIdentity:
     def test_oem_user_id_has_precedence(self, monkeypatch):
         monkeypatch.setenv("OEM_USER_ID", "explicit_user")
         from oem_knowledge.services.state import resolve_user_identity
+
         assert resolve_user_identity() == "explicit_user"
 
     def test_returns_none_when_no_identity(self, monkeypatch):
         monkeypatch.delenv("OEM_USER_ID", raising=False)
         from oem_knowledge.services.state import resolve_user_identity
+
         # Without OEM_USER_ID and without git, returns None
         result = resolve_user_identity()
         # May return git email if git is configured, or None
@@ -31,20 +34,36 @@ class TestResolveUserIdentity:
 
     def test_get_user_events_path_with_identity(self, monkeypatch):
         monkeypatch.setenv("OEM_USER_ID", "test_user")
-        from oem_knowledge.services.state import get_user_events_path
+        from oem_knowledge.services.state import get_user_events_path, user_identity_key
+
         path = get_user_events_path()
         assert path is not None
-        assert "user_events.jsonl" in str(path)
+        assert (
+            path
+            == Path.home()
+            / ".config"
+            / "openempiric"
+            / "users"
+            / user_identity_key("test_user")
+            / "events.jsonl"
+        )
 
     def test_get_user_events_path_none_without_identity(self, monkeypatch):
         monkeypatch.delenv("OEM_USER_ID", raising=False)
         monkeypatch.delenv("HOME", raising=False)
-        from oem_knowledge.services.state import resolve_user_identity, get_user_events_path
+        from oem_knowledge.services.state import (
+            resolve_user_identity,
+            get_user_events_path,
+        )
+
         # Override subprocess to avoid git dependency in tests
         import subprocess
+
         original_run = subprocess.run
+
         def mock_run(*args, **kwargs):
             raise FileNotFoundError
+
         subprocess.run = mock_run
         try:
             user_id = resolve_user_identity()
@@ -58,6 +77,7 @@ class TestScopeOnKnowledgeEvent:
 
     def test_scope_defaults_to_project(self):
         from oem_knowledge.models import KnowledgeEvent
+
         ev = KnowledgeEvent(
             event_id="s1",
             timestamp="2026-07-30T00:00:00Z",
@@ -72,6 +92,7 @@ class TestScopeOnKnowledgeEvent:
 
     def test_scope_user_persists(self):
         from oem_knowledge.models import KnowledgeEvent
+
         ev = KnowledgeEvent(
             event_id="s2",
             timestamp="2026-07-30T00:00:00Z",
@@ -92,11 +113,13 @@ class TestCreatedBy:
 
     def test_created_by_defaults_to_none(self):
         from oem_knowledge.models import ConceptData
+
         concept = ConceptData(concept_id="c1", canonical_name="Test")
         assert concept.created_by is None
 
     def test_created_by_persists(self):
         from oem_knowledge.models import ConceptData
+
         concept = ConceptData(
             concept_id="c2",
             canonical_name="Test2",

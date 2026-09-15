@@ -8,16 +8,25 @@ def test_schema_sync_guard():
     # Verify generate_ts_types.py produces the exact content on disk (avoiding drift)
     import sys
     from pathlib import Path
+
     scripts_dir = Path(__file__).resolve().parent.parent / "scripts"
     sys.path.insert(0, str(scripts_dir))
     try:
         from generate_ts_types import generate_ts
+
         expected_ts = generate_ts()
     finally:
         if sys.path[0] == str(scripts_dir):
             sys.path.pop(0)
 
-    schema_path = Path(__file__).resolve().parent.parent / "src" / "oem_knowledge" / "plugins" / "generated" / "schemas.ts"
+    schema_path = (
+        Path(__file__).resolve().parent.parent
+        / "src"
+        / "oem_knowledge"
+        / "plugins"
+        / "generated"
+        / "schemas.ts"
+    )
     assert schema_path.exists(), "TypeScript schema file does not exist!"
 
     actual_ts = schema_path.read_text(encoding="utf-8")
@@ -31,13 +40,19 @@ def test_todo_cli_commands(tmp_path):
     engine = KnowledgeEngine(project_path=tmp_path)
     engine.init_project("test_todo_cli_proj")
 
-    from oem_knowledge.tools.todos import oem_todo_read, oem_todo_write, oem_todo_advance
+    from oem_knowledge.tools.todos import (
+        oem_todo_read,
+        oem_todo_write,
+        oem_todo_advance,
+    )
 
     # 1. Write todos
-    items_json = json.dumps([
-        {"content": "First Task", "status": "pending"},
-        {"content": "Second Task", "status": "in_progress"}
-    ])
+    items_json = json.dumps(
+        [
+            {"content": "First Task", "status": "pending"},
+            {"content": "Second Task", "status": "in_progress"},
+        ]
+    )
     write_res = oem_todo_write(items_json, str(tmp_path))
     assert "Todo list updated (2 items)" in write_res
 
@@ -65,16 +80,16 @@ def test_metrics_report_cli(tmp_path):
     # Write a dummy session state first to simulate injection
     session_state_path = tmp_path / ".oem" / "state" / "session_state.json"
     session_state_path.parent.mkdir(parents=True, exist_ok=True)
-    session_state_path.write_text(json.dumps({
-        "last_injected_concepts": ["concept_001", "concept_002"]
-    }))
+    session_state_path.write_text(
+        json.dumps({"last_injected_concepts": ["concept_001", "concept_002"]})
+    )
 
     # Report usage
     report_res = report_usage(
         concepts_used=["concept_001"],
         concepts_ignored=None,
         decisions=["Aligned layout decisions"],
-        project=str(tmp_path)
+        project=str(tmp_path),
     )
 
     assert "Report Timestamp" in report_res

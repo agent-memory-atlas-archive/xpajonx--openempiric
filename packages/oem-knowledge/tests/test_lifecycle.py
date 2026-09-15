@@ -32,16 +32,25 @@ class TestKnowledgeAddMemory:
         evidence = "SQLite is embedded, serverless, and transactional"
 
         r1 = svc.add_inline_memory(
-            memory_type="decision", content=content,
-            scope="project", confidence=4, evidence=evidence,
+            memory_type="decision",
+            content=content,
+            scope="project",
+            confidence=4,
+            evidence=evidence,
         )
         r2 = svc.add_inline_memory(
-            memory_type="decision", content=content,
-            scope="project", confidence=4, evidence=evidence,
+            memory_type="decision",
+            content=content,
+            scope="project",
+            confidence=4,
+            evidence=evidence,
         )
 
         assert r1["status"] == "success"
-        assert r2["status"] in ("duplicate", "already_added") or r2.get("status") == "duplicate"
+        assert (
+            r2["status"] in ("duplicate", "already_added")
+            or r2.get("status") == "duplicate"
+        )
 
     def test_low_confidence_flagged(self):
         """Entries with confidence < 3 are stored but flagged."""
@@ -91,6 +100,7 @@ class TestKnowledgeAddMemory:
     def test_scope_field_persists(self):
         """Scope field round-trips through KnowledgeEvent."""
         from oem_knowledge.models import KnowledgeEvent
+
         ev = KnowledgeEvent(
             event_id="test-001",
             timestamp="2026-07-30T00:00:00Z",
@@ -123,6 +133,7 @@ class TestKnowledgeAddMemory:
     def test_event_accepted_with_concept_instead_of_summary(self):
         """Event with 'concept' but no 'summary' is accepted."""
         from oem_knowledge.services.reflection import ReflectionService
+
         svc = ReflectionService()
         ev = {
             "event_type": "observation",
@@ -139,6 +150,7 @@ class TestKnowledgeAddMemory:
     def test_event_accepted_with_concept_candidates_instead_of_summary(self):
         """Event with 'concept_candidates' but no 'summary' is accepted."""
         from oem_knowledge.services.reflection import ReflectionService
+
         svc = ReflectionService()
         ev = {
             "event_type": "decision",
@@ -155,6 +167,7 @@ class TestKnowledgeAddMemory:
     def test_event_rejected_when_no_summary_concept_or_candidates(self):
         """Event with no summary, concept, or concept_candidates is still rejected."""
         from oem_knowledge.services.reflection import ReflectionService
+
         svc = ReflectionService()
         ev = {
             "event_type": "observation",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import hashlib
 import math
 import os
 import logging
@@ -19,7 +20,11 @@ from oem_knowledge.memory_ranking import (
     extract_query_targets,
     build_ranking_debug_report,
 )
-from oem_knowledge.retrieval import normalize_record_fields, parse_iso_window, record_in_window
+from oem_knowledge.retrieval import (
+    normalize_record_fields,
+    parse_iso_window,
+    record_in_window,
+)
 from oem_knowledge.fs import FileLock
 
 if TYPE_CHECKING:
@@ -58,13 +63,16 @@ class SearchService:
                 self._vector_store = store
             except Exception as e:
                 logger.warning(
-                    "[OEM] Local SQLite database is corrupted or incompatible (%s). Recreating clean database...", e
+                    "[OEM] Local SQLite database is corrupted or incompatible (%s). Recreating clean database...",
+                    e,
                 )
                 try:
                     if db_file.exists():
                         db_file.unlink()
                 except Exception as e2:
-                    logger.warning("[OEM] Failed to delete corrupted SQLite database: %s", e2)
+                    logger.warning(
+                        "[OEM] Failed to delete corrupted SQLite database: %s", e2
+                    )
                 self._vector_store = VectorStore(db_file)
         return self._vector_store
 
@@ -82,9 +90,12 @@ class SearchService:
                     continue
                 try:
                     import shutil
+
                     shutil.move(str(item), str(backup_dir / item.name))
                 except Exception as e:
-                    logger.warning("Failed to move ChromaDB file %s to backup: %s", item.name, e)
+                    logger.warning(
+                        "Failed to move ChromaDB file %s to backup: %s", item.name, e
+                    )
 
     def get_retrieval_mode(self) -> str:
         config_file = self.engine._resolve_harness() / "config.json"
@@ -95,9 +106,13 @@ class SearchService:
             except json.JSONDecodeError as e:
                 logger.warning("Corrupt configuration file %s: %s", config_file, e)
             except OSError as e:
-                logger.warning("Failed to read configuration file %s: %s", config_file, e)
+                logger.warning(
+                    "Failed to read configuration file %s: %s", config_file, e
+                )
             except Exception as e:
-                logger.warning("Unexpected error reading config file %s: %s", config_file, e)
+                logger.warning(
+                    "Unexpected error reading config file %s: %s", config_file, e
+                )
         return "auto"
 
     def set_retrieval_mode(self, mode: str):
@@ -110,17 +125,28 @@ class SearchService:
             try:
                 data = json.loads(config_file.read_text(encoding="utf-8"))
             except json.JSONDecodeError as e:
-                logger.warning("Corrupt configuration file %s during write fallback: %s", config_file, e)
+                logger.warning(
+                    "Corrupt configuration file %s during write fallback: %s",
+                    config_file,
+                    e,
+                )
             except OSError as e:
-                logger.warning("Failed to read configuration file %s during write: %s", config_file, e)
+                logger.warning(
+                    "Failed to read configuration file %s during write: %s",
+                    config_file,
+                    e,
+                )
             except Exception as e:
-                logger.warning("Unexpected error reading config file %s: %s", config_file, e)
+                logger.warning(
+                    "Unexpected error reading config file %s: %s", config_file, e
+                )
         data["retrieval_mode"] = mode
         config_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     def semantic_dependencies_available(self) -> bool:
         try:
             import fastembed  # noqa: F401
+
             return True
         except ImportError:
             return False
@@ -160,12 +186,12 @@ class SearchService:
 
     def calculate_sha256(self, filepath: Path) -> str:
         import hashlib
+
         sha = hashlib.sha256()
         with open(filepath, "rb") as f:
             for block in iter(lambda: f.read(4096), b""):
                 sha.update(block)
         return sha.hexdigest()
-
 
     def chunk_markdown(self, filepath: Path, rel_path: str) -> list[dict]:
         try:
@@ -174,7 +200,9 @@ class SearchService:
             logger.error("Failed to read file for chunking at %s: %s", filepath, e)
             raise
         except Exception as e:
-            logger.error("Unexpected error reading file for chunking at %s: %s", filepath, e)
+            logger.error(
+                "Unexpected error reading file for chunking at %s: %s", filepath, e
+            )
             raise
         if not content.strip():
             return []
@@ -245,8 +273,15 @@ class SearchService:
             return "high"
         return "medium"
 
-    def index_all(self, force: bool = False, progress_callback=None, budget_seconds: float | None = None, quiet: bool = False) -> dict:
+    def index_all(
+        self,
+        force: bool = False,
+        progress_callback=None,
+        budget_seconds: float | None = None,
+        quiet: bool = False,
+    ) -> dict:
         from oem_knowledge.fs import LockTimeoutError
+
         try:
             return self._index_all_impl(force, progress_callback, budget_seconds, quiet)
         except LockTimeoutError as e:
@@ -257,11 +292,17 @@ class SearchService:
                 "failed_files": [],
             }
 
-    def _index_all_impl(self, force: bool = False, progress_callback=None, budget_seconds: float | None = None, quiet: bool = False) -> dict:
+    def _index_all_impl(
+        self,
+        force: bool = False,
+        progress_callback=None,
+        budget_seconds: float | None = None,
+        quiet: bool = False,
+    ) -> dict:
         with self._index_lock():
             harness = self.engine._resolve_harness()
             wiki_dir = harness / "wiki"
-        
+
             md_files = list(wiki_dir.rglob("*.md")) if wiki_dir.exists() else []
             for folder in ["skills", "skill_candidates"]:
                 folder_dir = harness / folder
@@ -286,7 +327,9 @@ class SearchService:
                 if os.path.isabs(first_key):
                     is_migration = True
                     if not quiet:
-                        print("\n[OEM] Migrating search index registry to relative paths (one-time full re-index)...")
+                        print(
+                            "\n[OEM] Migrating search index registry to relative paths (one-time full re-index)..."
+                        )
                     force = True
 
             stats = {
@@ -328,14 +371,22 @@ class SearchService:
                 stats["status"] = "error"
                 stats["error"] = f"Vector store initialization error: {e}"
                 stats["failed"] = len(md_files)
-                stats["failed_files"] = [str(fp.relative_to(harness.parent)) if fp.is_relative_to(harness.parent) else fp.name for fp in md_files]
+                stats["failed_files"] = [
+                    str(fp.relative_to(harness.parent))
+                    if fp.is_relative_to(harness.parent)
+                    else fp.name
+                    for fp in md_files
+                ]
                 return stats
             stats["count_time_s"] = time.time() - t0
 
             # 2. Chunk phase
             t_chunk_start = time.time()
             for fp in md_files:
-                if budget_seconds is not None and (time.time() - start_index_time) >= budget_seconds:
+                if (
+                    budget_seconds is not None
+                    and (time.time() - start_index_time) >= budget_seconds
+                ):
                     stats["status"] = "partial"
                     stats["error"] = "Indexing budget exceeded"
                     return stats
@@ -376,7 +427,10 @@ class SearchService:
                         )
 
                 for idx, (fp, path_str, old_hash, cur_hash) in enumerate(to_index):
-                    if budget_seconds is not None and (time.time() - start_index_time) >= budget_seconds:
+                    if (
+                        budget_seconds is not None
+                        and (time.time() - start_index_time) >= budget_seconds
+                    ):
                         stats["status"] = "partial"
                         stats["error"] = "Indexing budget exceeded"
                         return stats
@@ -389,7 +443,9 @@ class SearchService:
                     try:
                         rel_path = str(fp.relative_to(harness.parent))
                     except Exception as e:
-                        logger.debug("Failed to calculate relative path for %s: %s", fp, e)
+                        logger.debug(
+                            "Failed to calculate relative path for %s: %s", fp, e
+                        )
                         rel_path = fp.name
 
                     try:
@@ -405,7 +461,10 @@ class SearchService:
                         # Compute memory_type for this file's chunks
                         doc_memory_type = "observation"
                         try:
-                            from oem_knowledge.memory_ranking import classify_memory_type
+                            from oem_knowledge.memory_ranking import (
+                                classify_memory_type,
+                            )
+
                             doc_memory_type = classify_memory_type(document=content)
                         except Exception:
                             pass
@@ -422,21 +481,25 @@ class SearchService:
                                 "linked_concepts": ",".join(c["linked_concepts"]),
                                 "created_at": str(mtime),
                                 "updated_at": str(mtime),
-                                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mtime)),
+                                "timestamp": time.strftime(
+                                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(mtime)
+                                ),
                                 "importance": imp,
                                 "memory_type": doc_memory_type,
-                                 "embedding_model": self.engine.resolve_embedding_model(),
+                                "embedding_model": self.engine.resolve_embedding_model(),
                             }
                             # Propagate document-level metadata from frontmatter
                             for fm_key in ("concept_id", "concept_status"):
                                 if c.get(fm_key):
                                     meta[fm_key] = c[fm_key]
-                            chunks_to_upsert.append({
-                                "chunk_id": c["chunk_id"],
-                                "text": c["text"],
-                                "meta": meta,
-                                "old_hash": old_hash
-                            })
+                            chunks_to_upsert.append(
+                                {
+                                    "chunk_id": c["chunk_id"],
+                                    "text": c["text"],
+                                    "meta": meta,
+                                    "old_hash": old_hash,
+                                }
+                            )
                     except Exception as e:
                         logger.warning("Failed to chunk file %s: %s", path_str, e)
                         failed_files.append(path_str)
@@ -447,17 +510,24 @@ class SearchService:
             t_embed_start = time.time()
             retrieval_mode = self.resolve_retrieval_mode()
             stats["effective_retrieval_mode"] = retrieval_mode
-            stats["model_available"] = self.engine.embedding_cache_ready() or self.model is not None
+            stats["model_available"] = (
+                self.engine.embedding_cache_ready() or self.model is not None
+            )
             embeddings = []
             if chunks_to_upsert and store is not None:
-                if budget_seconds is not None and (time.time() - start_index_time) >= budget_seconds:
+                if (
+                    budget_seconds is not None
+                    and (time.time() - start_index_time) >= budget_seconds
+                ):
                     stats["status"] = "partial"
                     stats["error"] = "Indexing budget exceeded"
                     return stats
                 if retrieval_mode == "hybrid":
                     if not stats["model_available"]:
                         stats["status"] = "partial"
-                        stats["error"] = "Embedding model is not available in the local cache. Run `oem warmup`, then re-index."
+                        stats["error"] = (
+                            "Embedding model is not available in the local cache. Run `oem warmup`, then re-index."
+                        )
                         return stats
                     try:
                         texts = [c["text"] for c in chunks_to_upsert]
@@ -476,30 +546,36 @@ class SearchService:
             t_write_start = time.time()
             write_error = None
             if store is not None:
-                if budget_seconds is not None and (time.time() - start_index_time) >= budget_seconds:
+                if (
+                    budget_seconds is not None
+                    and (time.time() - start_index_time) >= budget_seconds
+                ):
                     stats["status"] = "partial"
                     stats["error"] = "Indexing budget exceeded"
                     return stats
                 # Batch delete
-                sources_to_delete = [path_str for _, path_str, old_hash, _ in to_index if old_hash is not None and path_str not in failed_files]
+                sources_to_delete = [
+                    path_str
+                    for _, path_str, old_hash, _ in to_index
+                    if old_hash is not None and path_str not in failed_files
+                ]
                 if sources_to_delete:
                     try:
                         store.delete_by_sources(sources_to_delete)
                         stats["deletes"] += len(sources_to_delete)
                     except Exception as e:
-                        logger.error("Failed to delete stale chunks from database: %s", e)
+                        logger.error(
+                            "Failed to delete stale chunks from database: %s", e
+                        )
                         write_error = e
 
                 # Batch upsert
                 if chunks_to_upsert and not write_error:
                     batch_data = []
                     for idx, c in enumerate(chunks_to_upsert):
-                        batch_data.append((
-                            c["chunk_id"],
-                            c["text"],
-                            c["meta"],
-                            embeddings[idx]
-                        ))
+                        batch_data.append(
+                            (c["chunk_id"], c["text"], c["meta"], embeddings[idx])
+                        )
                         if c["old_hash"] is None:
                             stats["new_chunks"] += 1
                         else:
@@ -519,7 +595,9 @@ class SearchService:
                         store.delete_by_sources(list(deleted_paths))
                         stats["deletes"] += len(deleted_paths)
                     except Exception as e:
-                        logger.error("Failed to delete removed paths from database: %s", e)
+                        logger.error(
+                            "Failed to delete removed paths from database: %s", e
+                        )
                         write_error = e
             stats["write_time_s"] = time.time() - t_write_start
 
@@ -536,7 +614,11 @@ class SearchService:
             stats["index_time_ms"] = int(total_time * 1000)
 
             # Output the print instrumentation
-            total_chunks = stats["new_chunks"] + stats["updated_chunks"] + stats["unchanged_chunks"]
+            total_chunks = (
+                stats["new_chunks"]
+                + stats["updated_chunks"]
+                + stats["unchanged_chunks"]
+            )
             if not quiet:
                 print(f"\nIndex Profile:")
                 print(f"  Files scanned:       {stats['scanned']}")
@@ -567,6 +649,7 @@ class SearchService:
         """Index all events for a concept as individual searchable chunks.
         Returns count of events indexed."""
         import time
+
         events = self.engine.state.get_events(project=project, concept=concept_id)
         if not events:
             return 0
@@ -574,25 +657,60 @@ class SearchService:
         chunks_to_upsert = []
         for event in events:
             event_id = event.get("event_id") or event.get("id", "")
-            chunk_id = f"{concept_id}#event_{event_id}"
+            scope = event.get("scope") or "project"
+            event_type = event.get("event_type") or event.get("type") or "observation"
+            memory_type = (
+                event.get("memory_type")
+                or event.get("event_type")
+                or event.get("type")
+                or "observation"
+            )
+            if scope == "project":
+                # Keep the original ID for project events for caller compatibility.
+                chunk_id = f"{concept_id}#event_{event_id}"
+            else:
+                provenance = [
+                    scope,
+                    event_id,
+                    event.get("session_id", ""),
+                    event.get("user_id", ""),
+                    event.get("project_id", ""),
+                    event.get("project", project or ""),
+                    project or "",
+                ]
+                scope_key = hashlib.sha256(
+                    json.dumps(
+                        [str(value) for value in provenance], separators=(",", ":")
+                    ).encode("utf-8")
+                ).hexdigest()[:16]
+                safe_scope = re.sub(r"[^A-Za-z0-9_.-]", "_", str(scope))
+                chunk_id = f"{concept_id}#event_{safe_scope}_{scope_key}"
+            event_time = str(
+                event.get("timestamp", event.get("created_at", time.time()))
+            )
             document = (
                 f"Concept: {concept_id}\n"
                 f"Event: {event.get('summary', event.get('evidence', ''))}\n"
-                f"Type: {event.get('event_type', event.get('type', 'observation'))}\n"
+                f"Type: {event_type}\n"
                 f"Source: {event.get('source', 'unknown')}"
             )
             meta = {
                 "source": "events.jsonl",
+                "source_path": "events.jsonl",
                 "concept_id": concept_id,
                 "event_id": event_id,
-                "event_type": event.get("event_type", event.get("type", "observation")),
+                "event_type": event_type,
                 "importance": "medium",
-                "created_at": str(event.get("timestamp", event.get("created_at", time.time()))),
-                "scope": "project",
-                "memory_type": event.get("event_type", event.get("type", "observation")),
-                "timestamp": str(event.get("timestamp", event.get("created_at", time.time()))),
+                "created_at": event_time,
+                "scope": scope,
+                "memory_type": memory_type,
+                "timestamp": event_time,
                 "embedding_model": self.engine.resolve_embedding_model(),
             }
+            for key in ("project", "project_id", "session_id", "user_id", "created_by"):
+                value = event.get(key)
+                if value is not None and str(value).strip():
+                    meta[key] = value
             chunks_to_upsert.append((chunk_id, document, meta))
         with self._index_lock():
             if chunks_to_upsert:
@@ -604,7 +722,10 @@ class SearchService:
                             c[2]["embedding_dimension"] = len(embedding)
                 else:
                     embeddings = [None] * len(texts)
-                batch = [(cid, doc, meta, emb) for (cid, doc, meta), emb in zip(chunks_to_upsert, embeddings)]
+                batch = [
+                    (cid, doc, meta, emb)
+                    for (cid, doc, meta), emb in zip(chunks_to_upsert, embeddings)
+                ]
                 store.upsert_batch(batch)
         return len(chunks_to_upsert)
 
@@ -619,75 +740,122 @@ class SearchService:
             total += count
         return {"per_concept": results, "total": total}
 
-    def index_user_events(self, project: str | None = None, budget_seconds: float | None = None) -> dict:
+    def index_user_events(
+        self, project: str | None = None, budget_seconds: float | None = None
+    ) -> dict:
         """Index identity-scoped user events from the global user store.
 
-        Idempotent by event_id (chunk id `user#<event_id>`). Stale user
-        chunks are removed first (source-level sweep). Command-log-like,
+        Idempotent by event_id (chunk id `user#<owner_hash>#event_<event_id>`). Stale user
+        chunks are removed first (owner-scoped sweep). Command-log-like,
         malformed, or missing-id records are rejected. Budget-bounded and
         exception-safe: never raises.
         """
-        from oem_knowledge.services.state import is_ingestion_noise_event
+        from oem_knowledge.services.state import (
+            is_ingestion_noise_event,
+            user_identity_key,
+        )
+
         start = time.time()
         stats = {"status": "success", "indexed": 0, "rejected": 0, "reason": None}
-        # The user events path is identity-independent; existence is the gate
-        # (writes already required a resolved identity). Avoids a git subprocess
-        # probe on every session/index path.
-        user_path = Path.home() / ".config" / "openempiric" / "user_events.jsonl"
-        if user_path is None or not user_path.exists():
+        identity = self.engine.resolve_user_identity()
+        owner_key = user_identity_key(identity)
+        user_path = self.engine.user_store.get_events_path()
+        if not owner_key or user_path is None:
             stats["reason"] = "no_user_events"
             return stats
         events = []
         rejected = 0
-        with FileLock(user_path.with_suffix(".lock"), timeout=60.0):
-            with open(user_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        ev = json.loads(line)
-                    except (json.JSONDecodeError, TypeError):
-                        rejected += 1
-                        continue
-                    if not isinstance(ev, dict):
-                        rejected += 1
-                        continue
-                    ev_id = ev.get("event_id") or ev.get("id")
-                    if not ev_id:
-                        rejected += 1
-                        continue
-                    summary = str(ev.get("summary") or ev.get("evidence") or "")
-                    if not summary or is_ingestion_noise_event(ev):
-                        rejected += 1
-                        continue
-                    memory_type = ev.get("event_type") or ev.get("type") or "observation"
-                    timestamp = str(ev.get("timestamp") or "")
-                    events.append((
-                        f"user#{ev_id}",
+        if user_path.exists():
+            try:
+                with FileLock(user_path.with_suffix(".lock")):
+                    for line in user_path.read_text(encoding="utf-8").splitlines():
+                        if not line.strip():
+                            continue
+                        try:
+                            value = json.loads(line)
+                            if not isinstance(value, dict):
+                                rejected += 1
+                        except (json.JSONDecodeError, TypeError, ValueError):
+                            rejected += 1
+            except Exception:
+                logger.warning(
+                    "Failed to count malformed user event records", exc_info=True
+                )
+        if user_path.exists():
+            try:
+                loaded_events = self.engine.user_store.load_events(identity=identity)
+            except TypeError:
+                # Keep compatibility with path/test doubles that expose only the
+                # default-identity seam, while retaining the identity snapshot.
+                loaded_events = self.engine.user_store.load_events()
+            loaded_events = [
+                ev for ev in loaded_events
+                if isinstance(ev, dict) and ev.get("user_id") == owner_key
+            ]
+        else:
+            loaded_events = []
+        for ev in loaded_events:
+            try:
+                if not isinstance(ev, dict):
+                    raise ValueError()
+                ev_id = ev.get("event_id") or ev.get("id")
+                if not ev_id:
+                    rejected += 1
+                    continue
+                summary = str(ev.get("summary") or ev.get("evidence") or "")
+                if not summary or is_ingestion_noise_event(ev):
+                    rejected += 1
+                    continue
+                memory_type = ev.get("event_type") or ev.get("type") or "observation"
+                timestamp = str(ev.get("timestamp") or "")
+                events.append(
+                    (
+                        f"user#{owner_key}#event_{ev_id}",
                         f"Type: {memory_type}\n{summary}",
                         {
                             "source": USER_EVENTS_SOURCE,
+                            "source_path": USER_EVENTS_SOURCE,
                             "scope": "user",
+                            "event_id": str(ev_id),
+                            "user_id": owner_key,
                             "memory_type": memory_type,
+                            "event_type": memory_type,
                             "timestamp": timestamp,
                             "created_at": timestamp,
-                            "project": str(ev.get("project", "") or ""),
-                            "session_id": str(ev.get("session_id", "") or ""),
                             "provenance": "user_events",
                             "embedding_model": self.engine.resolve_embedding_model(),
                         },
-                    ))
+                    )
+                )
+                for key in ("project", "project_id", "session_id", "created_by"):
+                    value = ev.get(key)
+                    if value is not None and str(value).strip():
+                        events[-1][2][key] = value
+            except Exception:
+                rejected += 1
         if budget_seconds is not None and (time.time() - start) >= budget_seconds:
             stats["status"] = "partial"
             stats["reason"] = "Indexing budget exceeded"
             stats["rejected"] = rejected
             return stats
+
+        def delete_current_owner_chunks(store):
+            if not owner_key:
+                return
+            stale_ids = [
+                chunk["id"]
+                for chunk in store.all_chunks()
+                if chunk.get("metadata", {}).get("source") == USER_EVENTS_SOURCE
+                and chunk.get("metadata", {}).get("scope") == "user"
+                and chunk.get("metadata", {}).get("user_id") == owner_key
+            ]
+            store.delete_by_ids(stale_ids)
+
         if not events:
             try:
                 with self._index_lock():
                     store = self.vector_store
-                    store.delete_by_source(USER_EVENTS_SOURCE)
+                    delete_current_owner_chunks(store)
             except Exception as e:
                 stats["status"] = "partial"
                 stats["reason"] = f"user chunk cleanup failed: {e}"
@@ -704,8 +872,13 @@ class SearchService:
                 embeddings = [None] * len(events)
             with self._index_lock():
                 store = self.vector_store
-                store.delete_by_source(USER_EVENTS_SOURCE)
-                store.upsert_batch([(cid, doc, meta, emb) for (cid, doc, meta), emb in zip(events, embeddings)])
+                delete_current_owner_chunks(store)
+                store.upsert_batch(
+                    [
+                        (cid, doc, meta, emb)
+                        for (cid, doc, meta), emb in zip(events, embeddings)
+                    ]
+                )
             stats["indexed"] = len(events)
             stats["rejected"] = rejected
         except Exception as e:
@@ -713,7 +886,9 @@ class SearchService:
             stats["reason"] = f"user events indexing failed: {e}"
         return stats
 
-    def _collect_raw_candidates(self, query: str, hybrid: bool = True, auto_index: bool = True) -> list[dict]:
+    def _collect_raw_candidates(
+        self, query: str, hybrid: bool = True, auto_index: bool = True
+    ) -> list[dict]:
         """Collect raw candidates from vector search with retrieval scores (no ranking applied)."""
         store = self.vector_store
         if store.count() == 0:
@@ -721,10 +896,15 @@ class SearchService:
                 return []
             harness = self.engine._resolve_harness()
             wiki_dir = harness / "wiki"
-            has_md_files = (wiki_dir.exists() and any(wiki_dir.glob("*.md"))) or any(harness.glob("*.md"))
+            has_md_files = (wiki_dir.exists() and any(wiki_dir.glob("*.md"))) or any(
+                harness.glob("*.md")
+            )
             if has_md_files:
                 import logging
-                logging.info("[OEM] Vector database is empty. Auto-indexing existing wiki concepts...")
+
+                logging.info(
+                    "[OEM] Vector database is empty. Auto-indexing existing wiki concepts..."
+                )
                 self.index_all(force=True, quiet=True)
             else:
                 return []
@@ -754,13 +934,21 @@ class SearchService:
             for idx, chunk in enumerate(chunks):
                 meta = chunk["metadata"]
                 embedding = chunk["embedding"]
-                compatible = (embedding and meta.get("embedding_model") == current_model
-                              and meta.get("embedding_dimension") == len(query_vec)
-                              and len(embedding) == len(query_vec))
+                compatible = (
+                    embedding
+                    and meta.get("embedding_model") == current_model
+                    and meta.get("embedding_dimension") == len(query_vec)
+                    and len(embedding) == len(query_vec)
+                )
                 if not compatible and embedding and not warned_incompatible:
-                    logger.warning("Skipping dense scoring for incompatible or legacy vectors; re-index with model '%s'.", current_model)
+                    logger.warning(
+                        "Skipping dense scoring for incompatible or legacy vectors; re-index with model '%s'.",
+                        current_model,
+                    )
                     warned_incompatible = True
-                dense = self.cosine_similarity(query_vec, embedding) if compatible else 0.0
+                dense = (
+                    self.cosine_similarity(query_vec, embedding) if compatible else 0.0
+                )
                 sparse = bm25_scores[idx]
                 recency = self._recency_score(meta.get("created_at", str(time.time())))
                 importance = self._importance_score(meta.get("importance", "medium"))
@@ -770,12 +958,14 @@ class SearchService:
                     + (0.15 * recency)
                     + (0.10 * importance)
                 )
-                candidates.append({
-                    "id": chunk["id"],
-                    "document": chunk["document"],
-                    "metadata": meta,
-                    "score": final,
-                })
+                candidates.append(
+                    {
+                        "id": chunk["id"],
+                        "document": chunk["document"],
+                        "metadata": meta,
+                        "score": final,
+                    }
+                )
         else:
             candidates = []
             for idx, chunk in enumerate(chunks):
@@ -783,17 +973,15 @@ class SearchService:
                 meta = chunk["metadata"]
                 recency = self._recency_score(meta.get("created_at", str(time.time())))
                 importance = self._importance_score(meta.get("importance", "medium"))
-                final = (
-                    (0.75 * sparse)
-                    + (0.15 * recency)
-                    + (0.10 * importance)
+                final = (0.75 * sparse) + (0.15 * recency) + (0.10 * importance)
+                candidates.append(
+                    {
+                        "id": chunk["id"],
+                        "document": chunk["document"],
+                        "metadata": meta,
+                        "score": final,
+                    }
                 )
-                candidates.append({
-                    "id": chunk["id"],
-                    "document": chunk["document"],
-                    "metadata": meta,
-                    "score": final,
-                })
 
         return candidates
 
@@ -802,7 +990,10 @@ class SearchService:
         try:
             registry = self.engine.state._load_registry()
         except Exception as e:
-            logger.warning("Registry search fallback failed because the registry could not be loaded: %s", e)
+            logger.warning(
+                "Registry search fallback failed because the registry could not be loaded: %s",
+                e,
+            )
             return []
 
         query_lower = query.lower().strip()
@@ -819,7 +1010,9 @@ class SearchService:
                 try:
                     wiki_text = wiki_path.read_text(encoding="utf-8")
                 except Exception as e:
-                    logger.warning("Failed to read concept wiki file %s: %s", wiki_path, e)
+                    logger.warning(
+                        "Failed to read concept wiki file %s: %s", wiki_path, e
+                    )
 
             score = 0.0
             if canonical == query_lower:
@@ -843,37 +1036,54 @@ class SearchService:
                     score = max(score, 0.50 + 0.35 * max_sim)
 
             if score > 0.1 or (not query_terms and not query_lower):
-                document = wiki_text if wiki_text else f"Concept: {cdata.get('canonical_name', cid)}\nDescription: {cdata.get('description', '')}"
+                document = (
+                    wiki_text
+                    if wiki_text
+                    else f"Concept: {cdata.get('canonical_name', cid)}\nDescription: {cdata.get('description', '')}"
+                )
                 h = self.engine._resolve_harness()
                 try:
                     rel_path = str(wiki_path.relative_to(h.parent))
                 except Exception as e:
-                    logger.debug("Failed to calculate relative path for %s: %s", wiki_path, e)
+                    logger.debug(
+                        "Failed to calculate relative path for %s: %s", wiki_path, e
+                    )
                     rel_path = f".oem/wiki/{cid}.md"
                 imp = self.derive_importance(rel_path)
                 importance_val = self._importance_score(imp)
                 final_score = 0.8 * score + 0.2 * importance_val
-                candidates.append({
-                    "id": f"{cid}#fallback",
-                    "document": document,
-                    "metadata": {
-                        "source": str(wiki_path),
-                        "rel_path": rel_path,
-                        "title": cdata.get("canonical_name", cid),
-                        "content_hash": "",
-                        "linked_concepts": "",
-                        "importance": imp,
-                        "scope": "project",
-                    },
-                    "score": final_score,
-                })
+                candidates.append(
+                    {
+                        "id": f"{cid}#fallback",
+                        "document": document,
+                        "metadata": {
+                            "source": str(wiki_path),
+                            "rel_path": rel_path,
+                            "title": cdata.get("canonical_name", cid),
+                            "content_hash": "",
+                            "linked_concepts": "",
+                            "importance": imp,
+                            "scope": "project",
+                        },
+                        "score": final_score,
+                    }
+                )
 
         return candidates
 
-    def search(self, query: str, k: int = 3, hybrid: bool = True,
-               scope: str | None = None, memory_type: str | None = None,
-               since: str | None = None, until: str | None = None,
-               record_references: bool = True, auto_index: bool = True) -> list[dict]:
+    def search(
+        self,
+        query: str,
+        k: int = 3,
+        hybrid: bool = True,
+        scope: str | None = None,
+        memory_type: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        record_references: bool = True,
+        auto_index: bool = True,
+        record_metrics: bool = True,
+    ) -> list[dict]:
         """Search indexed memory with normalized metadata filters.
 
         Filters are applied AFTER metadata normalization (fields promoted from
@@ -881,8 +1091,14 @@ class SearchService:
         scope. Invalid since/until returns an empty result with a logged
         warning (the MCP tool surfaces a controlled error before this point).
         """
+        started = time.perf_counter()
+        fallback_used = False
+        search_error = False
+        results: list[dict] = []
         try:
-            candidates = self._collect_raw_candidates(query, hybrid, auto_index=auto_index)
+            candidates = self._collect_raw_candidates(
+                query, hybrid, auto_index=auto_index
+            )
             if not candidates:
                 return []
             candidates.sort(key=lambda x: x["score"], reverse=True)
@@ -890,10 +1106,11 @@ class SearchService:
             ranked = rank_search_results(query, candidates, registry)
             filtered_ranked = []
             for r in ranked:
-                is_memory = (
-                    r.get("memory_type") in ("decision", "failure", "outcome") or
-                    "active_work_signal" in r.get("ranking_boosts", {})
-                )
+                is_memory = r.get("memory_type") in (
+                    "decision",
+                    "failure",
+                    "outcome",
+                ) or "active_work_signal" in r.get("ranking_boosts", {})
                 eligible = r.get("eligible_for_type_boost", True)
                 if is_memory and not eligible:
                     continue
@@ -903,43 +1120,116 @@ class SearchService:
             # Scope filter (missing scope counts as project for backward compatibility)
             if scope:
                 filtered_ranked = [
-                    r for r in filtered_ranked
-                    if r.get("scope") == scope or (r.get("scope") is None and scope == "project")
+                    r
+                    for r in filtered_ranked
+                    if r.get("scope") == scope
+                    or (r.get("scope") is None and scope == "project")
                 ]
             # Memory type filter (authoritative index-time type, classify fallback)
             if memory_type:
-                filtered_ranked = [r for r in filtered_ranked if r.get("memory_type") == memory_type]
+                filtered_ranked = [
+                    r for r in filtered_ranked if r.get("memory_type") == memory_type
+                ]
             # Temporal window filter (strict on invalid input)
             if since or until:
                 since_dt, until_dt, win_err = parse_iso_window(since, until)
                 if win_err:
-                    logger.warning("Invalid search window (%s): returning no results for since=%r until=%r", win_err, since, until)
+                    logger.warning(
+                        "Invalid search window (%s): returning no results for since=%r until=%r",
+                        win_err,
+                        since,
+                        until,
+                    )
                     filtered_ranked = []
                 else:
                     filtered_ranked = [
-                        r for r in filtered_ranked
+                        r
+                        for r in filtered_ranked
                         if record_in_window(
-                            r.get("timestamp") or r.get("created_at") or r.get("updated_at"),
-                            since_dt, until_dt,
+                            r.get("timestamp")
+                            or r.get("created_at")
+                            or r.get("updated_at"),
+                            since_dt,
+                            until_dt,
                         )
                     ]
             results = filtered_ranked[:k]
             if record_references:
                 try:
-                    concept_ids = self.engine.state.concept_ids_from_retrieval_results(results)
-                    self.engine.state.record_concept_references(concept_ids, source="search")
+                    concept_ids = self.engine.state.concept_ids_from_retrieval_results(
+                        results
+                    )
+                    self.engine.state.record_concept_references(
+                        concept_ids, source="search"
+                    )
                 except Exception as ref_err:
-                    logger.warning("Failed to record concept references for search results: %s", ref_err)
+                    logger.warning(
+                        "Failed to record concept references for search results: %s",
+                        ref_err,
+                    )
             return results
         except Exception as e:
             import logging
-            logging.warning("Vector database search failed, falling back to registry-only: %s", e)
-            return self._search_registry_fallback(query, k, scope, memory_type, since, until, record_references=record_references)
 
-    def _search_registry_fallback(self, query: str, k: int = 3, scope: str | None = None,
-                                  memory_type: str | None = None,
-                                  since: str | None = None, until: str | None = None,
-                                  record_references: bool = True) -> list[dict]:
+            logging.warning(
+                "Vector database search failed, falling back to registry-only: %s", e
+            )
+            fallback_used = True
+            try:
+                results = self._search_registry_fallback(
+                    query,
+                    k,
+                    scope,
+                    memory_type,
+                    since,
+                    until,
+                    record_references=record_references,
+                )
+            except Exception as fallback_err:
+                search_error = True
+                logger.warning("Registry search fallback failed: %s", fallback_err)
+                results = []
+            return results
+        finally:
+            if record_metrics:
+                try:
+                    from oem_knowledge.tools.metrics import update_metrics_file
+
+                    registry = {}
+                    if results:
+                        try:
+                            registry = self.engine.state._load_registry()
+                        except Exception as registry_err:
+                            logger.warning(
+                                "Failed to load registry for search metrics: %s",
+                                registry_err,
+                            )
+                    ids = self.engine.state.concept_ids_from_retrieval_results(results)
+                    valid = {cid for cid in ids if cid in registry}
+                    update_metrics_file(
+                        self.engine._resolve_harness() / "state" / "metrics.json",
+                        {
+                            "search_count": 1,
+                            "search_latency": time.perf_counter() - started,
+                            "results_returned": len(results),
+                            "concepts_retrieved": len(valid),
+                            "fallback_searches": int(fallback_used),
+                            "search_errors": int(search_error),
+                        },
+                    )
+                except Exception as metric_err:
+                    logger.warning("Failed to record search metrics: %s", metric_err)
+
+    def _search_registry_fallback(
+        self,
+        query: str,
+        k: int = 3,
+        scope: str | None = None,
+        memory_type: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        record_references: bool = True,
+    ) -> list[dict]:
         candidates = self._collect_raw_fallback_candidates(query)
         if not candidates:
             return []
@@ -948,10 +1238,11 @@ class SearchService:
         ranked = rank_search_results(query, candidates, registry)
         filtered_ranked = []
         for r in ranked:
-            is_memory = (
-                r.get("memory_type") in ("decision", "failure", "outcome") or
-                "active_work_signal" in r.get("ranking_boosts", {})
-            )
+            is_memory = r.get("memory_type") in (
+                "decision",
+                "failure",
+                "outcome",
+            ) or "active_work_signal" in r.get("ranking_boosts", {})
             eligible = r.get("eligible_for_type_boost", True)
             if is_memory and not eligible:
                 continue
@@ -960,41 +1251,66 @@ class SearchService:
             filtered_ranked.append(r)
         if scope:
             filtered_ranked = [
-                r for r in filtered_ranked
-                if r.get("scope") == scope or (r.get("scope") is None and scope == "project")
+                r
+                for r in filtered_ranked
+                if r.get("scope") == scope
+                or (r.get("scope") is None and scope == "project")
             ]
         if memory_type:
-            filtered_ranked = [r for r in filtered_ranked if r.get("memory_type") == memory_type]
+            filtered_ranked = [
+                r for r in filtered_ranked if r.get("memory_type") == memory_type
+            ]
         if since or until:
             since_dt, until_dt, win_err = parse_iso_window(since, until)
             if win_err:
-                logger.warning("Invalid search window (%s): returning no results for since=%r until=%r", win_err, since, until)
+                logger.warning(
+                    "Invalid search window (%s): returning no results for since=%r until=%r",
+                    win_err,
+                    since,
+                    until,
+                )
                 filtered_ranked = []
             else:
                 filtered_ranked = [
-                    r for r in filtered_ranked
+                    r
+                    for r in filtered_ranked
                     if record_in_window(
-                        r.get("timestamp") or r.get("created_at") or r.get("updated_at"),
-                        since_dt, until_dt,
+                        r.get("timestamp")
+                        or r.get("created_at")
+                        or r.get("updated_at"),
+                        since_dt,
+                        until_dt,
                     )
                 ]
         results = filtered_ranked[:k]
         if record_references:
             try:
-                concept_ids = self.engine.state.concept_ids_from_retrieval_results(results)
-                self.engine.state.record_concept_references(concept_ids, source="search")
+                concept_ids = self.engine.state.concept_ids_from_retrieval_results(
+                    results
+                )
+                self.engine.state.record_concept_references(
+                    concept_ids, source="search"
+                )
             except Exception as ref_err:
-                logger.warning("Failed to record concept references for fallback search results: %s", ref_err)
+                logger.warning(
+                    "Failed to record concept references for fallback search results: %s",
+                    ref_err,
+                )
 
         return results
 
-    def debug_ranking(self, query: str, k: int = 3, hybrid: bool = True) -> dict[str, Any]:
+    def debug_ranking(
+        self, query: str, k: int = 3, hybrid: bool = True
+    ) -> dict[str, Any]:
         used_fallback = False
         try:
             candidates = self._collect_raw_candidates(query, hybrid)
         except Exception as e:
             import logging
-            logging.warning("Vector search failed, using fallback for debug ranking: %s", e)
+
+            logging.warning(
+                "Vector search failed, using fallback for debug ranking: %s", e
+            )
             candidates = self._collect_raw_fallback_candidates(query)
             used_fallback = True
 
@@ -1019,6 +1335,7 @@ class SearchService:
 
     def _string_similarity(self, s1: str, s2: str) -> float:
         import difflib
+
         return difflib.SequenceMatcher(None, s1.lower(), s2.lower()).ratio()
 
     def _compute_bm25(self, query: str, documents: list[str]) -> list[float]:
@@ -1061,7 +1378,9 @@ class SearchService:
             age_days = (time.time() - float(created_at_str)) / (3600 * 24)
             return math.exp(-0.05 * max(0.0, age_days))
         except Exception as e:
-            logger.debug("Failed to calculate recency score for %s: %s", created_at_str, e)
+            logger.debug(
+                "Failed to calculate recency score for %s: %s", created_at_str, e
+            )
             return 1.0
 
     def _importance_score(self, imp: str) -> float:

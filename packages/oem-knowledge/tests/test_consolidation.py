@@ -36,8 +36,12 @@ def test_positive_and_negative_consolidation(tmp_path):
     }
 
     # Write files for duplicate concepts
-    (concepts_dir / "concept_001.md").write_text("# Python Linter Rules\nSome rules.\n", encoding="utf-8")
-    (concepts_dir / "concept_002.md").write_text("# Python Linter Guidelines\nSome guidelines.\n", encoding="utf-8")
+    (concepts_dir / "concept_001.md").write_text(
+        "# Python Linter Rules\nSome rules.\n", encoding="utf-8"
+    )
+    (concepts_dir / "concept_002.md").write_text(
+        "# Python Linter Guidelines\nSome guidelines.\n", encoding="utf-8"
+    )
 
     # 3. Add two completely different concepts (should not merge)
     registry["concept_003"] = {
@@ -49,7 +53,9 @@ def test_positive_and_negative_consolidation(tmp_path):
         "evidence_count": 2,
         "sessions": ["session_1"],
     }
-    (concepts_dir / "concept_003.md").write_text("# Rust Compiler Errors\nRust error details.\n", encoding="utf-8")
+    (concepts_dir / "concept_003.md").write_text(
+        "# Rust Compiler Errors\nRust error details.\n", encoding="utf-8"
+    )
 
     # 4. Add two concepts that are semantically close but share NO common words (fails 2nd validation)
     # (For bge-small-en-v1.5, "artificial intelligence safety guidelines" and "machine learning ethical regulations"
@@ -72,8 +78,12 @@ def test_positive_and_negative_consolidation(tmp_path):
         "evidence_count": 2,
         "sessions": ["session_1"],
     }
-    (concepts_dir / "concept_004.md").write_text("# Artificial Intelligence Safety Rules\nAI safety rules.\n", encoding="utf-8")
-    (concepts_dir / "concept_005.md").write_text("# Machine Learning Ethical Regulations\nML ethics.\n", encoding="utf-8")
+    (concepts_dir / "concept_004.md").write_text(
+        "# Artificial Intelligence Safety Rules\nAI safety rules.\n", encoding="utf-8"
+    )
+    (concepts_dir / "concept_005.md").write_text(
+        "# Machine Learning Ethical Regulations\nML ethics.\n", encoding="utf-8"
+    )
 
     # Save registry to simulate actual state
     engine.state._save_registry(registry)
@@ -86,13 +96,16 @@ def test_positive_and_negative_consolidation(tmp_path):
     assert res["status"] == "success"
 
     # Verify duplicates merged (concept_002 merged into concept_001)
-    assert "Merged concept_002 -> concept_001" in res["merged"] or "Merged concept_001 -> concept_002" in res["merged"]
-    
+    assert (
+        "Merged concept_002 -> concept_001" in res["merged"]
+        or "Merged concept_001 -> concept_002" in res["merged"]
+    )
+
     # Reload registry
     registry_after = engine.state._load_registry()
     assert "concept_002" not in registry_after
     assert "concept_001" in registry_after
-    
+
     # Verify primary concept has higher quality rules (status 'validated' and evidence count 5)
     # concept_001 is validated (status rank 4, ev_count 5) vs concept_002 candidate (status rank 2, ev_count 1),
     # so concept_001 should be the primary keeper.

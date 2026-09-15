@@ -27,14 +27,33 @@ def _write_skill(path: Path, content: str) -> None:
 def test_audit_summary_handles_malformed_sorted_and_truncated(tmp_path: Path) -> None:
     path = tmp_path / "events.jsonl"
     path.write_text(
-        "\n".join([
-            json.dumps({"decision": "zeta", "rejected_memory_count": 2,
-                        "rejection_reasons": {"z": 2, "a": 1}, "timestamp": "2024-02-01T00:00:00Z"}),
-            json.dumps({"decision": "alpha", "rejected_memory_count": 1,
-                        "rejection_reasons": {"a": 3}, "timestamp": "bad"}),
-            "not json", "[]", "",
-            json.dumps({"decision": "later"}),
-        ]) + "\n", encoding="utf-8")
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "decision": "zeta",
+                        "rejected_memory_count": 2,
+                        "rejection_reasons": {"z": 2, "a": 1},
+                        "timestamp": "2024-02-01T00:00:00Z",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "decision": "alpha",
+                        "rejected_memory_count": 1,
+                        "rejection_reasons": {"a": 3},
+                        "timestamp": "bad",
+                    }
+                ),
+                "not json",
+                "[]",
+                "",
+                json.dumps({"decision": "later"}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     summary = summarize_audit_events(path, max_lines=4)
     assert summary["event_count"] == 2
     assert summary["malformed_line_count"] == 2
@@ -62,7 +81,9 @@ def test_audit_summary_counts_empty_lines_and_unknown_decision(tmp_path: Path) -
     assert summary["decision_counts"] == {"custom": 1, "unknown": 1}
 
 
-def test_audit_report_does_not_create_missing_audit(preflight_project: Path, capsys) -> None:
+def test_audit_report_does_not_create_missing_audit(
+    preflight_project: Path, capsys
+) -> None:
     audit_path = preflight_project / ".oem" / "preflight" / "preflight_events.jsonl"
     assert not audit_path.exists()
 
@@ -91,17 +112,36 @@ def test_audit_report_cli_json_and_text(preflight_project: Path, capsys) -> None
     audit = preflight_project / ".oem" / "preflight" / "preflight_events.jsonl"
     audit.parent.mkdir(parents=True)
     audit.write_text(json.dumps({"decision": "required"}) + "\n", encoding="utf-8")
-    with patch.object(sys, "argv", ["oem", "preflight", "ignored", "--project", str(preflight_project), "--audit-report", "--json", "--no-audit"]):
+    with patch.object(
+        sys,
+        "argv",
+        [
+            "oem",
+            "preflight",
+            "ignored",
+            "--project",
+            str(preflight_project),
+            "--audit-report",
+            "--json",
+            "--no-audit",
+        ],
+    ):
         main()
     payload = json.loads(capsys.readouterr().out)
     assert payload["operation"] == "preflight_audit_report"
-    with patch.object(sys, "argv", ["oem", "preflight", "--project", str(preflight_project), "--audit-report"]):
+    with patch.object(
+        sys,
+        "argv",
+        ["oem", "preflight", "--project", str(preflight_project), "--audit-report"],
+    ):
         main()
     assert "Preflight Audit Report" in capsys.readouterr().out
 
 
 def test_preflight_without_task_or_report_exits_two(preflight_project: Path) -> None:
-    with patch.object(sys, "argv", ["oem", "preflight", "--project", str(preflight_project)]):
+    with patch.object(
+        sys, "argv", ["oem", "preflight", "--project", str(preflight_project)]
+    ):
         with pytest.raises(SystemExit) as exc:
             main()
     assert exc.value.code == 2
@@ -132,7 +172,10 @@ def preflight_project(tmp_path: Path) -> Path:
         """,
     )
     (project / ".oem" / "source_manifest.json").write_text(
-        json.dumps({"version": 1, "files": [{"rel_path": "src/copy.py", "status": "indexed"}]}, indent=2),
+        json.dumps(
+            {"version": 1, "files": [{"rel_path": "src/copy.py", "status": "indexed"}]},
+            indent=2,
+        ),
         encoding="utf-8",
     )
     return project
@@ -146,9 +189,13 @@ def _payload_contract(payload: dict) -> dict:
         "decision": payload["decision"],
         "reason": payload["reason"],
         "matched_skill_titles": [item["title"] for item in payload["matched_skills"]],
-        "matched_concept_titles": [item["title"] for item in payload["matched_concepts"]],
+        "matched_concept_titles": [
+            item["title"] for item in payload["matched_concepts"]
+        ],
         "matched_memory_titles": [item["title"] for item in payload["matched_memory"]],
-        "source_suggestion_titles": [item["title"] for item in payload["source_suggestions"]],
+        "source_suggestion_titles": [
+            item["title"] for item in payload["source_suggestions"]
+        ],
         "warnings_type": type(payload["warnings"]).__name__,
     }
 
@@ -161,7 +208,9 @@ def test_mcp_knowledge_preflight_registered():
     assert any(tool.name == "knowledge_preflight" for tool in tools)
 
 
-def test_mcp_knowledge_preflight_returns_project_root_and_memory_root(preflight_project: Path):
+def test_mcp_knowledge_preflight_returns_project_root_and_memory_root(
+    preflight_project: Path,
+):
     mcp = FastMCP("oem")
     mount_tools(mcp)
 
@@ -227,7 +276,13 @@ def test_cli_preflight_text_output(preflight_project: Path, capsys):
     with patch.object(
         sys,
         "argv",
-        ["oem", "preflight", "buat copy calendar CCB untuk SME loans", "--project", str(preflight_project)],
+        [
+            "oem",
+            "preflight",
+            "buat copy calendar CCB untuk SME loans",
+            "--project",
+            str(preflight_project),
+        ],
     ):
         main()
 
@@ -242,7 +297,14 @@ def test_cli_preflight_json_output(preflight_project: Path, capsys):
     with patch.object(
         sys,
         "argv",
-        ["oem", "preflight", "buat copy calendar CCB untuk SME loans", "--project", str(preflight_project), "--json"],
+        [
+            "oem",
+            "preflight",
+            "buat copy calendar CCB untuk SME loans",
+            "--project",
+            str(preflight_project),
+            "--json",
+        ],
     ):
         main()
 
@@ -291,8 +353,13 @@ def test_preflight_limit_is_clamped_with_warning(preflight_project: Path):
 def test_agent_instructions_include_preflight_rule(tmp_path: Path):
     assert "Before planning a non-trivial task" in OEM_MEMORY_INSTRUCTIONS
     assert "call `knowledge_preflight`" in OEM_MEMORY_INSTRUCTIONS
-    assert "Do not use `knowledge_index` as a fallback for failed reflection." in OEM_MEMORY_INSTRUCTIONS
-    assert "Do not treat the source corpus as learned memory." in OEM_MEMORY_INSTRUCTIONS
+    assert (
+        "Do not use `knowledge_index` as a fallback for failed reflection."
+        in OEM_MEMORY_INSTRUCTIONS
+    )
+    assert (
+        "Do not treat the source corpus as learned memory." in OEM_MEMORY_INSTRUCTIONS
+    )
     assert "knowledge_preflight" in CODEX_SKILL_CONTENT
 
     project = tmp_path / "grok-project"
@@ -300,7 +367,9 @@ def test_agent_instructions_include_preflight_rule(tmp_path: Path):
     engine.init_project(str(project))
     adapter = GrokAdapter(engine, str(project))
     assert adapter.install_skill() is True
-    installed = (project / ".grok" / "skills" / "openempiric" / "SKILL.md").read_text(encoding="utf-8")
+    installed = (project / ".grok" / "skills" / "openempiric" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
     assert "knowledge_preflight" in installed
     assert "Do not treat the source corpus as learned memory." in installed
 
@@ -323,7 +392,9 @@ def test_preflight_runtime_context_non_ingestion_eligible_if_created(tmp_path: P
     assert classification.source_type == SourceType.OEM_RUNTIME_LOG
 
 
-def test_engine_cli_mcp_preflight_payloads_share_normalized_contract(preflight_project: Path, capsys):
+def test_engine_cli_mcp_preflight_payloads_share_normalized_contract(
+    preflight_project: Path, capsys
+):
     task = "buat copy calendar CCB untuk SME loans"
     audit_path = preflight_project / ".oem" / "preflight" / "preflight_events.jsonl"
 
@@ -337,7 +408,15 @@ def test_engine_cli_mcp_preflight_payloads_share_normalized_contract(preflight_p
     with patch.object(
         sys,
         "argv",
-        ["oem", "preflight", task, "--project", str(preflight_project), "--json", "--no-audit"],
+        [
+            "oem",
+            "preflight",
+            task,
+            "--project",
+            str(preflight_project),
+            "--json",
+            "--no-audit",
+        ],
     ):
         main()
     cli_payload = json.loads(capsys.readouterr().out)

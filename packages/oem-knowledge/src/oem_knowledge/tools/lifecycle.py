@@ -10,11 +10,18 @@ from ..project import (
     handle_resolution_error,
     ProjectResolutionError,
     ProjectUnresolvedError,
-    SESSION_TO_PROJECT
+    SESSION_TO_PROJECT,
 )
 from ..ui import render_panel
 
-def _decorate_session_result(res: dict, project_root: Path, session_id: str, operation: str, deprecated: bool = False) -> dict:
+
+def _decorate_session_result(
+    res: dict,
+    project_root: Path,
+    session_id: str,
+    operation: str,
+    deprecated: bool = False,
+) -> dict:
     if res.get("status") in ("success", "partial", "warn", "empty") and session_id:
         SESSION_TO_PROJECT.pop(session_id, None)
     res["project_root"] = str(project_root)
@@ -22,12 +29,15 @@ def _decorate_session_result(res: dict, project_root: Path, session_id: str, ope
     res["operation"] = operation
     if deprecated:
         res["deprecated"] = True
-        warning_msg = "knowledge_session_commit is deprecated. Use knowledge_session_end instead."
+        warning_msg = (
+            "knowledge_session_commit is deprecated. Use knowledge_session_end instead."
+        )
         warnings_list = res.get("warnings", [])
         if warning_msg not in warnings_list:
             warnings_list.append(warning_msg)
         res["warnings"] = warnings_list
     return res
+
 
 def _commit_session_from_tool(
     eng: KnowledgeEngine,
@@ -48,10 +58,7 @@ def _commit_session_from_tool(
             timeout_seconds=timeout_seconds,
         )
     except Exception as e:
-        return {
-            "status": "error",
-            "message": f"# Session End Failure\n\nError: {e}"
-        }
+        return {"status": "error", "message": f"# Session End Failure\n\nError: {e}"}
 
     status = res.get("status", "success")
     failed_step = res.get("failed_step")
@@ -62,20 +69,15 @@ def _commit_session_from_tool(
         lines = [
             "# Session End / Commit Complete with Warnings",
             "",
-            res.get("message", "Session closed, but dense LLM reflection was skipped because no LLM provider is configured."),
+            res.get(
+                "message",
+                "Session closed, but dense LLM reflection was skipped because no LLM provider is configured.",
+            ),
         ]
         if res.get("suggestion"):
-            lines.extend([
-                "",
-                "### Suggestion:",
-                res["suggestion"]
-            ])
+            lines.extend(["", "### Suggestion:", res["suggestion"]])
         if warnings:
-            lines.extend([
-                "",
-                "### Warnings:",
-                *[f"- ⚠ {w}" for w in warnings]
-            ])
+            lines.extend(["", "### Warnings:", *[f"- ⚠ {w}" for w in warnings]])
         res["message"] = "\n".join(lines)
         return res
 
@@ -86,17 +88,9 @@ def _commit_session_from_tool(
             "No extractable knowledge events found.",
         ]
         if res.get("suggestion"):
-            lines.extend([
-                "",
-                "### Suggestion:",
-                res["suggestion"]
-            ])
+            lines.extend(["", "### Suggestion:", res["suggestion"]])
         if warnings:
-            lines.extend([
-                "",
-                "### Warnings:",
-                *[f"- ⚠ {w}" for w in warnings]
-            ])
+            lines.extend(["", "### Warnings:", *[f"- ⚠ {w}" for w in warnings]])
         res["message"] = "\n".join(lines)
         return res
 
@@ -107,17 +101,9 @@ def _commit_session_from_tool(
             res.get("message", "LLM extraction timed out. No events were written."),
         ]
         if res.get("suggestion"):
-            lines.extend([
-                "",
-                "### Suggestion:",
-                res["suggestion"]
-            ])
+            lines.extend(["", "### Suggestion:", res["suggestion"]])
         if warnings:
-            lines.extend([
-                "",
-                "### Warnings:",
-                *[f"- ⚠ {w}" for w in warnings]
-            ])
+            lines.extend(["", "### Warnings:", *[f"- ⚠ {w}" for w in warnings]])
         res["message"] = "\n".join(lines)
         return res
 
@@ -130,7 +116,7 @@ def _commit_session_from_tool(
         else:
             header = "# Session End Failure"
             body = f"Session reflection completed, but materialization/reflection failed.\n\nFailed step: {failed_step}  \nReason: {reason}\n\nYour conversation was not fully committed to OEM memory. Please retry session end after fixing the issue."
-        
+
         lines = [header, "", body]
         if warnings:
             lines.append("\n### Warnings:")
@@ -168,18 +154,16 @@ def _commit_session_from_tool(
     ]
     if res.get("report_path"):
         lines.append(f"**Report**: {Path(res.get('report_path')).name}")
-        
+
     if warnings:
-        lines.extend([
+        lines.extend(["", "### Warnings:", *[f"- ⚠ {w}" for w in warnings]])
+
+    lines.extend(
+        [
             "",
-            "### Warnings:",
-            *[f"- ⚠ {w}" for w in warnings]
-        ])
-        
-    lines.extend([
-        "",
-        "### Extracted Knowledge Events:",
-    ])
+            "### Extracted Knowledge Events:",
+        ]
+    )
     if event_counts:
         for t, c in sorted(event_counts.items()):
             lines.append(f"- **{t.title()}**: {c} events")
@@ -209,11 +193,7 @@ def _commit_session_from_tool(
             lines.append(f"- total: {timings['total']:.1f}s")
 
     if res.get("notification"):
-        lines.extend([
-            "",
-            "### Notification:",
-            res["notification"]
-        ])
+        lines.extend(["", "### Notification:", res["notification"]])
 
     res["message"] = "\n".join(lines)
     return res
@@ -242,19 +222,21 @@ def register(mcp: object) -> None:
             for f in res.get("created_files", []):
                 lines.append(f"  📄 {f}")
             panel = render_panel("OpenEmpiric Initialized", lines, status="bootstrap")
-            return json.dumps({
-                "status": "success",
-                "operation": "knowledge_init",
-                "project_root": str(target_path),
-                "memory_root": str(target_path / ".oem"),
-                "message": panel
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "success",
+                    "operation": "knowledge_init",
+                    "project_root": str(target_path),
+                    "memory_root": str(target_path / ".oem"),
+                    "message": panel,
+                },
+                indent=2,
+            )
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_init",
-                "message": str(e)
-            }, indent=2)
+            return json.dumps(
+                {"status": "error", "operation": "knowledge_init", "message": str(e)},
+                indent=2,
+            )
 
     @mcp.tool()
     def knowledge_add_memory(
@@ -282,10 +264,14 @@ def register(mcp: object) -> None:
             try:
                 state_dir = project_root / ".oem" / "state"
                 active_session_file = state_dir / "active_session.json"
-                if active_session_file.exists():
-                    import json as _json
-                    session_data = _json.loads(active_session_file.read_text())
-                    session_id = session_data.get("session_id", "")
+                from oem_knowledge.fs import FileLock
+
+                with FileLock(project_root / ".oem" / "commit.lock", timeout=60.0):
+                    if active_session_file.exists():
+                        import json as _json
+
+                        session_data = _json.loads(active_session_file.read_text())
+                        session_id = session_data.get("session_id", "")
             except Exception:
                 pass
             with KnowledgeEngine(str(project_root)) as eng:
@@ -304,11 +290,14 @@ def register(mcp: object) -> None:
         except ProjectResolutionError as e:
             return handle_resolution_error("knowledge_add_memory", e)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_add_memory",
-                "message": str(e)
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_add_memory",
+                    "message": str(e),
+                },
+                indent=2,
+            )
 
     @mcp.tool()
     def knowledge_index(force: bool = False, project: str = "") -> str:
@@ -338,22 +327,24 @@ def register(mcp: object) -> None:
                 f"Duration:      {duration:.2f}s",
             ]
             panel = render_panel("Knowledge Index", lines, status="index")
-            return json.dumps({
-                "status": "success",
-                "operation": "knowledge_index",
-                "project_root": str(project_root),
-                "memory_root": str(memory_root),
-                "message": panel,
-                "stats": s
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "success",
+                    "operation": "knowledge_index",
+                    "project_root": str(project_root),
+                    "memory_root": str(memory_root),
+                    "message": panel,
+                    "stats": s,
+                },
+                indent=2,
+            )
         except ProjectResolutionError as e:
             return handle_resolution_error("knowledge_index", e)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_index",
-                "message": str(e)
-            }, indent=2)
+            return json.dumps(
+                {"status": "error", "operation": "knowledge_index", "message": str(e)},
+                indent=2,
+            )
 
     @mcp.tool()
     def knowledge_reflect(
@@ -386,7 +377,6 @@ def register(mcp: object) -> None:
                     extraction_mode=extraction_mode,
                     timeout_seconds=timeout_seconds,
                 )
-            status = res.get("status")
             events_list = res.get("knowledge_events", [])
             lines = [
                 f"Report: {Path(res.get('report_path', '')).name if res.get('report_path') else 'None'}",
@@ -394,15 +384,15 @@ def register(mcp: object) -> None:
                 "Knowledge Events Extracted:",
             ]
             for ev in events_list:
-                lines.append(f"  - [{ev.get('type', '').upper()}] {ev.get('concept', '')}")
+                lines.append(
+                    f"  - [{ev.get('type', '').upper()}] {ev.get('concept', '')}"
+                )
             if not events_list:
                 lines.append("  - None")
             if res.get("warnings"):
-                lines.extend([
-                    "",
-                    "Warnings:",
-                    *[f"  - ⚠ {w}" for w in res["warnings"]]
-                ])
+                lines.extend(
+                    ["", "Warnings:", *[f"  - ⚠ {w}" for w in res["warnings"]]]
+                )
             panel = render_panel("Session Reflection", lines, status="ok")
             res["project_root"] = str(project_root)
             res["memory_root"] = str(memory_root)
@@ -412,12 +402,15 @@ def register(mcp: object) -> None:
         except ProjectResolutionError as e:
             return handle_resolution_error("knowledge_reflect", e)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_reflect",
-                "message": str(e),
-                "suggestion": "Check the tool arguments or workspace lock status."
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_reflect",
+                    "message": str(e),
+                    "suggestion": "Check the tool arguments or workspace lock status.",
+                },
+                indent=2,
+            )
 
     @mcp.tool()
     def knowledge_session_start(project: str = "") -> str:
@@ -430,20 +423,26 @@ def register(mcp: object) -> None:
             try:
                 project_root = resolve_active_project(project)
             except ProjectUnresolvedError:
-                return json.dumps({
-                    "status": "error",
-                    "reason": "project_not_initialized",
-                    "suggestion": "Run `oem init` or call with an explicit project path."
-                }, indent=2)
+                return json.dumps(
+                    {
+                        "status": "error",
+                        "reason": "project_not_initialized",
+                        "suggestion": "Run `oem init` or call with an explicit project path.",
+                    },
+                    indent=2,
+                )
             except ProjectResolutionError as e:
                 return handle_resolution_error("knowledge_session_start", e)
 
             if not (project_root / ".oem").is_dir():
-                return json.dumps({
-                    "status": "error",
-                    "reason": "project_not_initialized",
-                    "suggestion": "Run `oem init` or call with an explicit project path."
-                }, indent=2)
+                return json.dumps(
+                    {
+                        "status": "error",
+                        "reason": "project_not_initialized",
+                        "suggestion": "Run `oem init` or call with an explicit project path.",
+                    },
+                    indent=2,
+                )
 
             memory_root = project_root / ".oem"
             with KnowledgeEngine(str(project_root)) as eng:
@@ -459,16 +458,21 @@ def register(mcp: object) -> None:
             res["operation"] = "knowledge_session_start"
             return json.dumps(res, indent=2)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_session_start",
-                "message": str(e),
-                "suggestion": "Check the tool arguments or workspace lock status.",
-                "warnings": [str(e)],
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_session_start",
+                    "message": str(e),
+                    "suggestion": "Check the tool arguments or workspace lock status.",
+                    "warnings": [str(e)],
+                },
+                indent=2,
+            )
 
     @mcp.tool()
-    def knowledge_read(scope: str = "project", project: str = "", limit: int = 10) -> str:
+    def knowledge_read(
+        scope: str = "project", project: str = "", limit: int = 10
+    ) -> str:
         """Read the project memory baseline to learn or orient from project memory.
 
         Use this whenever you need broad understanding (e.g. at startup or when confused about conventions).
@@ -491,16 +495,25 @@ def register(mcp: object) -> None:
         except ProjectResolutionError as e:
             return handle_resolution_error("knowledge_read", e)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_read",
-                "message": str(e),
-                "suggestion": "Check the tool arguments or workspace lock status.",
-                "warnings": [str(e)],
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_read",
+                    "message": str(e),
+                    "suggestion": "Check the tool arguments or workspace lock status.",
+                    "warnings": [str(e)],
+                },
+                indent=2,
+            )
 
     @mcp.tool()
-    def knowledge_preflight(task: str, project: str = "", mode: str = "auto", limit: int = 8, write_audit: bool = True) -> str:
+    def knowledge_preflight(
+        task: str,
+        project: str = "",
+        mode: str = "auto",
+        limit: int = 8,
+        write_audit: bool = True,
+    ) -> str:
         """Run deterministic, read-only OEM preflight before non-trivial planning. For required, follow the returned context before planning; for suggest, use the context and retrieve only a specific remaining gap; for noop, proceed without retrieval just to confirm.
 
         Args:
@@ -511,22 +524,25 @@ def register(mcp: object) -> None:
             write_audit: Whether to append the preflight audit log.
         """
         if mode != "auto":
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_preflight",
-                "decision": "error",
-                "reason": "unsupported_mode",
-                "reason_detail": f"Unsupported preflight mode: {mode}",
-                "project_root": "",
-                "memory_root": "",
-                "matched_skills": [],
-                "matched_concepts": [],
-                "matched_memory": [],
-                "source_suggestions": [],
-                "context": "",
-                "warnings": [],
-                "suggestion": "Use mode='auto'.",
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_preflight",
+                    "decision": "error",
+                    "reason": "unsupported_mode",
+                    "reason_detail": f"Unsupported preflight mode: {mode}",
+                    "project_root": "",
+                    "memory_root": "",
+                    "matched_skills": [],
+                    "matched_concepts": [],
+                    "matched_memory": [],
+                    "source_suggestions": [],
+                    "context": "",
+                    "warnings": [],
+                    "suggestion": "Use mode='auto'.",
+                },
+                indent=2,
+            )
 
         try:
             with KnowledgeEngine(project or None) as eng:
@@ -538,22 +554,25 @@ def register(mcp: object) -> None:
                 )
             return json.dumps(res, indent=2)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_preflight",
-                "decision": "error",
-                "reason": "preflight_error",
-                "reason_detail": str(e),
-                "project_root": "",
-                "memory_root": "",
-                "matched_skills": [],
-                "matched_concepts": [],
-                "matched_memory": [],
-                "source_suggestions": [],
-                "context": "",
-                "warnings": [str(e)],
-                "suggestion": "Check the tool arguments or workspace lock status.",
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_preflight",
+                    "decision": "error",
+                    "reason": "preflight_error",
+                    "reason_detail": str(e),
+                    "project_root": "",
+                    "memory_root": "",
+                    "matched_skills": [],
+                    "matched_concepts": [],
+                    "matched_memory": [],
+                    "source_suggestions": [],
+                    "context": "",
+                    "warnings": [str(e)],
+                    "suggestion": "Check the tool arguments or workspace lock status.",
+                },
+                indent=2,
+            )
 
     @mcp.tool()
     def knowledge_materialize(project: str = "") -> str:
@@ -582,11 +601,14 @@ def register(mcp: object) -> None:
         except ProjectResolutionError as e:
             return handle_resolution_error("knowledge_materialize", e)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_materialize",
-                "message": str(e)
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_materialize",
+                    "message": str(e),
+                },
+                indent=2,
+            )
 
     @mcp.tool()
     def knowledge_export(project: str = "", output_path: str = "") -> str:
@@ -597,11 +619,14 @@ def register(mcp: object) -> None:
             output_path: Path for the output .tar.gz archive. Required.
         """
         if not output_path:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_export",
-                "message": "output_path is required"
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_export",
+                    "message": "output_path is required",
+                },
+                indent=2,
+            )
         try:
             project_root = resolve_active_project(project)
             with KnowledgeEngine(str(project_root)) as eng:
@@ -612,11 +637,10 @@ def register(mcp: object) -> None:
         except ProjectResolutionError as e:
             return handle_resolution_error("knowledge_export", e)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_export",
-                "message": str(e)
-            }, indent=2)
+            return json.dumps(
+                {"status": "error", "operation": "knowledge_export", "message": str(e)},
+                indent=2,
+            )
 
     @mcp.tool()
     def knowledge_import(project: str = "", input_path: str = "") -> str:
@@ -630,11 +654,14 @@ def register(mcp: object) -> None:
             input_path: Path to the .tar.gz archive to import. Required.
         """
         if not input_path:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_import",
-                "message": "input_path is required"
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_import",
+                    "message": "input_path is required",
+                },
+                indent=2,
+            )
         try:
             project_root = resolve_active_project(project)
             with KnowledgeEngine(str(project_root)) as eng:
@@ -645,11 +672,10 @@ def register(mcp: object) -> None:
         except ProjectResolutionError as e:
             return handle_resolution_error("knowledge_import", e)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_import",
-                "message": str(e)
-            }, indent=2)
+            return json.dumps(
+                {"status": "error", "operation": "knowledge_import", "message": str(e)},
+                indent=2,
+            )
 
     @mcp.tool()
     def knowledge_session_commit(
@@ -675,7 +701,6 @@ def register(mcp: object) -> None:
         """
         try:
             project_root = resolve_active_project(project, session_id)
-            memory_root = project_root / ".oem"
             with KnowledgeEngine(str(project_root)) as eng:
                 res = _commit_session_from_tool(
                     eng,
@@ -686,16 +711,25 @@ def register(mcp: object) -> None:
                     extraction_mode=extraction_mode,
                     timeout_seconds=timeout_seconds,
                 )
-            res = _decorate_session_result(res, project_root, session_id, "knowledge_session_commit", deprecated=True)
+            res = _decorate_session_result(
+                res,
+                project_root,
+                session_id,
+                "knowledge_session_commit",
+                deprecated=True,
+            )
             return json.dumps(res, indent=2)
         except ProjectResolutionError as e:
             return handle_resolution_error("knowledge_session_commit", e)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_session_commit",
-                "message": f"# Session Commit Failure\n\nError: {e}"
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_session_commit",
+                    "message": f"# Session Commit Failure\n\nError: {e}",
+                },
+                indent=2,
+            )
 
     @mcp.tool()
     def knowledge_session_end(
@@ -718,7 +752,6 @@ def register(mcp: object) -> None:
         """
         try:
             project_root = resolve_active_project(project, session_id)
-            memory_root = project_root / ".oem"
             with KnowledgeEngine(str(project_root)) as eng:
                 res = _commit_session_from_tool(
                     eng,
@@ -729,16 +762,21 @@ def register(mcp: object) -> None:
                     extraction_mode=extraction_mode,
                     timeout_seconds=timeout_seconds,
                 )
-            res = _decorate_session_result(res, project_root, session_id, "knowledge_session_end")
+            res = _decorate_session_result(
+                res, project_root, session_id, "knowledge_session_end"
+            )
             return json.dumps(res, indent=2)
         except ProjectResolutionError as e:
             return handle_resolution_error("knowledge_session_end", e)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_session_end",
-                "message": f"# Session End Failure\n\nError: {e}"
-            }, indent=2)
+            return json.dumps(
+                {
+                    "status": "error",
+                    "operation": "knowledge_session_end",
+                    "message": f"# Session End Failure\n\nError: {e}",
+                },
+                indent=2,
+            )
 
     @mcp.tool()
     def knowledge_dream(project: str = None, force: bool = False) -> str:
@@ -763,8 +801,7 @@ def register(mcp: object) -> None:
         except ProjectResolutionError as e:
             return handle_resolution_error("knowledge_dream", e)
         except Exception as e:
-            return json.dumps({
-                "status": "error",
-                "operation": "knowledge_dream",
-                "message": str(e)
-            }, indent=2)
+            return json.dumps(
+                {"status": "error", "operation": "knowledge_dream", "message": str(e)},
+                indent=2,
+            )

@@ -10,40 +10,49 @@ from oem_knowledge.cli.commands.knowledge import run_knowledge_command
 from oem_knowledge.engine import KnowledgeEngine
 from oem_knowledge.project import resolve_active_project, handle_resolution_error
 
+
 @pytest.fixture
 def temp_project(tmp_path):
     project_dir = tmp_path / "test_project"
     project_dir.mkdir()
     engine = KnowledgeEngine(project_dir)
     engine.init_project(str(project_dir))
-    
+
     # Create a couple of sample files to index inside valid directories
     src_dir = project_dir / "src"
     src_dir.mkdir()
     docs_dir = project_dir / "docs"
     docs_dir.mkdir()
-    
+
     file1 = src_dir / "src_test_file.py"
-    file1.write_text("def test_function():\n    return 'hello world'\n", encoding="utf-8")
-    
+    file1.write_text(
+        "def test_function():\n    return 'hello world'\n", encoding="utf-8"
+    )
+
     file2 = docs_dir / "docs_test_file.md"
-    file2.write_text("# Documentation\nThis is a sample document for testing.\n", encoding="utf-8")
-    
+    file2.write_text(
+        "# Documentation\nThis is a sample document for testing.\n", encoding="utf-8"
+    )
+
     yield project_dir
     shutil.rmtree(project_dir)
 
+
 def test_cli_source_index_dry_run(temp_project, capsys):
     parser = _setup_parser()
-    args = parser.parse_args(["source", "index", "--project", str(temp_project), "--dry-run"])
+    args = parser.parse_args(
+        ["source", "index", "--project", str(temp_project), "--dry-run"]
+    )
     run_knowledge_command(args)
     captured = capsys.readouterr()
     assert "Source Indexing (Dry Run)" in captured.out
     assert "Operation:         DRY_RUN" in captured.out
     assert "Scanned Files:     2" in captured.out
 
+
 def test_cli_source_index_and_stats_and_search_and_read(temp_project, capsys):
     parser = _setup_parser()
-    
+
     # 1. Run index
     args_index = parser.parse_args(["source", "index", "--project", str(temp_project)])
     run_knowledge_command(args_index)
@@ -61,54 +70,71 @@ def test_cli_source_index_and_stats_and_search_and_read(temp_project, capsys):
     assert "Database Size:" in captured.out
 
     # 3. Run search
-    args_search = parser.parse_args(["source", "search", "test_function", "--project", str(temp_project)])
+    args_search = parser.parse_args(
+        ["source", "search", "test_function", "--project", str(temp_project)]
+    )
     run_knowledge_command(args_search)
     captured = capsys.readouterr()
     assert "Source Search Results" in captured.out
     assert "src/src_test_file.py" in captured.out
 
     # 4. Run read
-    args_read = parser.parse_args(["source", "read", "src/src_test_file.py", "--start-line", "1", "--end-line", "2", "--project", str(temp_project)])
+    args_read = parser.parse_args(
+        [
+            "source",
+            "read",
+            "src/src_test_file.py",
+            "--start-line",
+            "1",
+            "--end-line",
+            "2",
+            "--project",
+            str(temp_project),
+        ]
+    )
     run_knowledge_command(args_read)
     captured = capsys.readouterr()
     assert "Source Content" in captured.out
     assert "def test_function():" in captured.out
 
+
 def test_mcp_source_tools(temp_project):
     import asyncio
     from fastmcp import FastMCP
     from oem_knowledge.server import mount_tools
-    
+
     mcp = FastMCP("test_openempiric")
     mount_tools(mcp)
-    
+
     # Make sure tools are registered
     tools = asyncio.run(mcp.list_tools())
     search_tool = next((t for t in tools if t.name == "knowledge_source_search"), None)
     read_tool = next((t for t in tools if t.name == "knowledge_source_read"), None)
-    
+
     assert search_tool is not None
     assert read_tool is not None
-    
+
     # 1. Index the project first
     with KnowledgeEngine(str(temp_project)) as eng:
         eng.source.index()
-    
+
     # 2. Test knowledge_source_search via the registered tool function
     search_fn = search_tool.fn
     search_res_json = search_fn(query="test_function", project=str(temp_project))
     search_res = json.loads(search_res_json)
-    
+
     assert search_res["status"] == "success"
     assert search_res["operation"] == "knowledge_source_search"
     assert len(search_res["results"]) > 0
     assert search_res["results"][0]["metadata"]["rel_path"] == "src/src_test_file.py"
-    
+
     # 3. Test knowledge_source_read via the registered tool function
     read_fn = read_tool.fn
-    read_res_json = read_fn(path="src/src_test_file.py", start_line=1, end_line=2, project=str(temp_project))
+    read_res_json = read_fn(
+        path="src/src_test_file.py", start_line=1, end_line=2, project=str(temp_project)
+    )
     read_res = json.loads(read_res_json)
-    
+
     assert read_res["status"] == "success"
     assert read_res["operation"] == "knowledge_source_read"
     assert "def test_function():" in read_res["content"]
@@ -132,7 +158,11 @@ class _SemanticSourceTestModel:
         vectors = []
         for text in texts:
             lowered = text.lower()
-            if "semantic target" in lowered or "get_target" in lowered or "semantic query" in lowered:
+            if (
+                "semantic target" in lowered
+                or "get_target" in lowered
+                or "semantic query" in lowered
+            ):
                 vectors.append([1.0, 0.0, 0.0, 0.0])
             else:
                 vectors.append([0.0, 1.0, 0.0, 0.0])
@@ -143,7 +173,10 @@ class _WrongDimensionModel:
     dimension = 4
 
     def embed(self, texts):
-        return [[0.0] * (self.dimension + 1 if index == 0 else self.dimension) for index, _ in enumerate(texts)]
+        return [
+            [0.0] * (self.dimension + 1 if index == 0 else self.dimension)
+            for index, _ in enumerate(texts)
+        ]
 
 
 class _NonFiniteModel:
@@ -191,7 +224,12 @@ def test_source_embeddings_use_separate_store(tmp_path):
                 )
             }
             assert "source_embeddings" in tables
-            assert connection.execute("SELECT COUNT(*) FROM source_embeddings").fetchone()[0] > 0
+            assert (
+                connection.execute("SELECT COUNT(*) FROM source_embeddings").fetchone()[
+                    0
+                ]
+                > 0
+            )
         assert engine.search.vector_store.all_chunks() == []
 
 
@@ -214,10 +252,13 @@ def test_source_embedding_generation_and_content_invalidation(tmp_path):
             current_hash = connection.execute(
                 "SELECT content_hash FROM source_chunks WHERE rel_path = 'src/target.py'"
             ).fetchone()[0]
-            assert connection.execute(
-                "SELECT COUNT(*) FROM source_embeddings WHERE content_hash = ?",
-                (current_hash,),
-            ).fetchone()[0] == 1
+            assert (
+                connection.execute(
+                    "SELECT COUNT(*) FROM source_embeddings WHERE content_hash = ?",
+                    (current_hash,),
+                ).fetchone()[0]
+                == 1
+            )
         engine.config_embedding_set_model("test/model-b")
         model_b = _SourceTestModel(dimension=3)
         engine._model = model_b
@@ -231,7 +272,9 @@ def test_source_embedding_generation_and_content_invalidation(tmp_path):
             )
         assert (first_rows[0][0], first_rows[0][1]) in generations
         assert ("test/model-b", 3) in generations
-        manifest = json.loads(engine.layout().source_manifest_path.read_text(encoding="utf-8"))
+        manifest = json.loads(
+            engine.layout().source_manifest_path.read_text(encoding="utf-8")
+        )
         assert manifest["embedding"]["model"] == "test/model-b"
         assert manifest["embedding"]["dimension"] == 3
 
@@ -242,9 +285,16 @@ def test_source_embedding_failure_keeps_bm25_and_writes_no_partial_rows(tmp_path
         stats = engine.source.index()
         assert stats["status"] == "success"
         assert stats["embedding_status"] == "bm25_fallback"
-        assert any(item.startswith("source_embedding_fallback:") for item in stats["warnings"])
+        assert any(
+            item.startswith("source_embedding_fallback:") for item in stats["warnings"]
+        )
         with sqlite3.connect(engine.layout().source_index_db_path) as connection:
-            assert connection.execute("SELECT COUNT(*) FROM source_embeddings").fetchone()[0] == 0
+            assert (
+                connection.execute("SELECT COUNT(*) FROM source_embeddings").fetchone()[
+                    0
+                ]
+                == 0
+            )
 
 
 def _assert_malformed_embedding_batch_falls_back_to_bm25(tmp_path, model):
@@ -253,13 +303,22 @@ def _assert_malformed_embedding_batch_falls_back_to_bm25(tmp_path, model):
     with _hybrid_engine(tmp_path, model) as engine:
         stats = engine.source.index()
         assert stats["embedding_status"] == "bm25_fallback"
-        assert any(item.startswith("source_embedding_fallback:") for item in stats["warnings"])
+        assert any(
+            item.startswith("source_embedding_fallback:") for item in stats["warnings"]
+        )
         with sqlite3.connect(engine.layout().source_index_db_path) as connection:
-            assert connection.execute("SELECT COUNT(*) FROM source_embeddings").fetchone()[0] == 0
+            assert (
+                connection.execute("SELECT COUNT(*) FROM source_embeddings").fetchone()[
+                    0
+                ]
+                == 0
+            )
 
 
 def test_wrong_dimension_batch_falls_back_to_bm25(tmp_path):
-    _assert_malformed_embedding_batch_falls_back_to_bm25(tmp_path, _WrongDimensionModel())
+    _assert_malformed_embedding_batch_falls_back_to_bm25(
+        tmp_path, _WrongDimensionModel()
+    )
 
 
 def test_non_finite_embedding_falls_back_to_bm25(tmp_path):
@@ -278,13 +337,22 @@ def test_corrupted_stored_embedding_falls_back_to_bm25(tmp_path):
             before_count = connection.execute(
                 "SELECT COUNT(*) FROM source_embeddings"
             ).fetchone()[0]
-            connection.execute("UPDATE source_embeddings SET embedding = 'NOT_VALID_JSON'")
+            connection.execute(
+                "UPDATE source_embeddings SET embedding = 'NOT_VALID_JSON'"
+            )
             connection.commit()
         stats = engine.source.index()
         assert stats["embedding_status"] == "bm25_fallback"
-        assert any(item.startswith("source_embedding_fallback:") for item in stats["warnings"])
+        assert any(
+            item.startswith("source_embedding_fallback:") for item in stats["warnings"]
+        )
         with sqlite3.connect(engine.layout().source_index_db_path) as connection:
-            assert connection.execute("SELECT COUNT(*) FROM source_embeddings").fetchone()[0] == before_count
+            assert (
+                connection.execute("SELECT COUNT(*) FROM source_embeddings").fetchone()[
+                    0
+                ]
+                == before_count
+            )
 
 
 def test_manifest_os_replace_failure_preserves_previous(tmp_path):
@@ -310,7 +378,9 @@ def test_hybrid_source_search_preserves_exact_and_adds_dense_diagnostics(tmp_pat
         "target.py",
         "def get_target():\n    # semantic target\n    return 1\n",
     )
-    _write_source_file(tmp_path, "decoy.py", "def unrelated():\n    # semantic decoy\n    return 0\n")
+    _write_source_file(
+        tmp_path, "decoy.py", "def unrelated():\n    # semantic decoy\n    return 0\n"
+    )
     with _hybrid_engine(tmp_path, _SemanticSourceTestModel()) as engine:
         stats = engine.source.index()
         assert stats["embedding_status"] == "ready"
@@ -330,8 +400,14 @@ def test_hybrid_source_search_falls_back_without_downloading(tmp_path):
     _write_source_file(tmp_path, "target.py", "def get_target():\n    return 1\n")
     with _hybrid_engine(tmp_path, _SourceTestModel()) as engine:
         engine.source.index()
-        with patch.object(engine.search, "embed", side_effect=RuntimeError("query_embedding_failure")):
-            with patch.object(engine, "_download_model", side_effect=AssertionError("download forbidden")):
+        with patch.object(
+            engine.search, "embed", side_effect=RuntimeError("query_embedding_failure")
+        ):
+            with patch.object(
+                engine,
+                "_download_model",
+                side_effect=AssertionError("download forbidden"),
+            ):
                 result = engine.source.search("get_target", k=1)
         assert result["status"] == "success"
         assert result["warnings"] == ["source_dense_fallback:embedding_unavailable"]
@@ -347,5 +423,13 @@ def test_removed_source_files_remove_all_embedding_generations(tmp_path):
         source.unlink()
         engine.source.index()
         with sqlite3.connect(engine.layout().source_index_db_path) as connection:
-            assert connection.execute("SELECT COUNT(*) FROM source_chunks").fetchone()[0] == 0
-            assert connection.execute("SELECT COUNT(*) FROM source_embeddings").fetchone()[0] == 0
+            assert (
+                connection.execute("SELECT COUNT(*) FROM source_chunks").fetchone()[0]
+                == 0
+            )
+            assert (
+                connection.execute("SELECT COUNT(*) FROM source_embeddings").fetchone()[
+                    0
+                ]
+                == 0
+            )

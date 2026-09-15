@@ -11,24 +11,30 @@ from oem_knowledge.ui import render_panel
 def run_session_command(args):
     import sys
     from oem_knowledge.fs import LockTimeoutError
+
     try:
         _run_session_command_impl(args)
     except LockTimeoutError as e:
         from oem_knowledge.ui import render_panel
-        print(render_panel(
-            "Lock Acquisition Failure",
-            [
-                "OEM could not acquire the project memory lock.",
-                f"Reason: {e}",
-                "Another OEM process may still be committing memory. Please retry.",
-            ],
-            status="error"
-        ))
+
+        print(
+            render_panel(
+                "Lock Acquisition Failure",
+                [
+                    "OEM could not acquire the project memory lock.",
+                    f"Reason: {e}",
+                    "Another OEM process may still be committing memory. Please retry.",
+                ],
+                status="error",
+            )
+        )
         sys.exit(1)
+
 
 def _run_session_command_impl(args):
     # Setup deferred logging Configuration
     import logging
+
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
 
     project = getattr(args, "project", None)
@@ -37,10 +43,13 @@ def _run_session_command_impl(args):
 
     # Lazy-load to avoid eager framework imports on help/version path
     from oem_knowledge.engine import KnowledgeEngine
+    from oem_knowledge.fs import FileLock
     from oem_knowledge.runtime import SessionState, cmd_recover, run_agent
 
     eng = KnowledgeEngine(project)
-    import atexit; atexit.register(eng.close)
+    import atexit
+
+    atexit.register(eng.close)
 
     if args.command == "session-start":
         res = eng.restore_session_state(project)
@@ -57,7 +66,8 @@ def _run_session_command_impl(args):
         try:
             harness = eng._resolve_harness(project)
             active_session_file = harness / "state" / "active_session.json"
-            session_state = SessionState.load(active_session_file)
+            with FileLock(harness / "commit.lock", timeout=60.0):
+                session_state = SessionState.load(active_session_file)
             if session_state:
                 session_started_at = session_state.started_at
         except Exception as e:
@@ -68,19 +78,23 @@ def _run_session_command_impl(args):
         index_budget = getattr(args, "index_budget_seconds", None)
 
         if no_index and index_budget is not None:
-            print(render_panel(
-                "Invalid Arguments",
-                ["Cannot specify both --no-index and --index-budget-seconds."],
-                status="error"
-            ))
+            print(
+                render_panel(
+                    "Invalid Arguments",
+                    ["Cannot specify both --no-index and --index-budget-seconds."],
+                    status="error",
+                )
+            )
             sys.exit(1)
 
         if index_budget is not None and index_budget < 0:
-            print(render_panel(
-                "Invalid Arguments",
-                ["--index-budget-seconds must be non-negative."],
-                status="error"
-            ))
+            print(
+                render_panel(
+                    "Invalid Arguments",
+                    ["--index-budget-seconds must be non-negative."],
+                    status="error",
+                )
+            )
             sys.exit(1)
 
         final_budget = 10.0
@@ -103,63 +117,89 @@ def _run_session_command_impl(args):
             update_index=not no_index,
             index_budget_seconds=final_budget,
             extraction_mode="skip" if no_extract else "auto",
-            progress_callback=progress_callback
+            progress_callback=progress_callback,
         )
         commit_duration = time.time() - commit_start
 
         if getattr(args, "verbose", False):
             if no_index:
-                print(f"[session] search_index skipped after 0.00s budget")
-            elif res.get("status") == "partial" and res.get("failed_step") == "indexing":
-                print(f"[session] search_index skipped after {final_budget:.2f}s budget")
+                print("[session] search_index skipped after 0.00s budget")
+            elif (
+                res.get("status") == "partial" and res.get("failed_step") == "indexing"
+            ):
+                print(
+                    f"[session] search_index skipped after {final_budget:.2f}s budget"
+                )
             timing_total = res.get("phase_timings", {}).get("total", commit_duration)
             print(f"[session] done in {timing_total:.2f}s")
             if res.get("status") == "partial" and res.get("failed_step") == "indexing":
-                print(f"[session] partial success: canonical memory saved; search index needs rebuild")
+                print(
+                    "[session] partial success: canonical memory saved; search index needs rebuild"
+                )
             sys.stdout.flush()
 
         if res.get("status") == "error":
-            print(render_panel(
-                "Session End Failure",
-                [
-                    f"Failed step: {res.get('failed_step', 'unknown')}",
-                    f"Reason: {res.get('message', 'Unknown error')}",
-                ],
-                status="error"
-            ))
+            print(
+                render_panel(
+                    "Session End Failure",
+                    [
+                        f"Failed step: {res.get('failed_step', 'unknown')}",
+                        f"Reason: {res.get('message', 'Unknown error')}",
+                    ],
+                    status="error",
+                )
+            )
             sys.exit(1)
 
         if res.get("status") == "warn":
-            print(render_panel(
-                "Session Closed with Warnings",
-                [
-                    res.get("message", "Session closed, but dense LLM reflection was skipped because no LLM provider is configured."),
-                    res.get("suggestion") or "Use explicit markers or pass structured events."
-                ],
-                status="info"
-            ))
+            print(
+                render_panel(
+                    "Session Closed with Warnings",
+                    [
+                        res.get(
+                            "message",
+                            "Session closed, but dense LLM reflection was skipped because no LLM provider is configured.",
+                        ),
+                        res.get("suggestion")
+                        or "Use explicit markers or pass structured events.",
+                    ],
+                    status="info",
+                )
+            )
             sys.exit(0)
 
         if res.get("status") == "empty":
-            print(render_panel(
-                "Session End Complete",
-                [
-                    "No extractable knowledge events found.",
-                    res.get("suggestion") or "Use explicit markers or pass structured events."
-                ],
-                status="info"
-            ))
+            print(
+                render_panel(
+                    "Session End Complete",
+                    [
+                        "No extractable knowledge events found.",
+                        res.get("suggestion")
+                        or "Use explicit markers or pass structured events.",
+                    ],
+                    status="info",
+                )
+            )
             sys.exit(0)
 
-        if res.get("status") == "partial" and res.get("failed_step") == "llm_extraction":
-            print(render_panel(
-                "Session End Timeout",
-                [
-                    res.get("message", "LLM extraction timed out. No events were written."),
-                    res.get("suggestion") or "Retry with structured events or Observation:/Decision:/Outcome: markers."
-                ],
-                status="error"
-            ))
+        if (
+            res.get("status") == "partial"
+            and res.get("failed_step") == "llm_extraction"
+        ):
+            print(
+                render_panel(
+                    "Session End Timeout",
+                    [
+                        res.get(
+                            "message",
+                            "LLM extraction timed out. No events were written.",
+                        ),
+                        res.get("suggestion")
+                        or "Retry with structured events or Observation:/Decision:/Outcome: markers.",
+                    ],
+                    status="error",
+                )
+            )
             sys.exit(1)
 
         if res.get("status") == "partial" and not getattr(args, "verbose", False):
@@ -174,8 +214,13 @@ def _run_session_command_impl(args):
                     print(f"Warning: {w}")
 
         from oem_knowledge.runtime.supervisor import render_commit_complete_panel
-        report_name = Path(res['report_path']).name if res.get('report_path') else "session_report.md"
-        concepts_count = len(res.get('materialized_log', []))
+
+        report_name = (
+            Path(res["report_path"]).name
+            if res.get("report_path")
+            else "session_report.md"
+        )
+        concepts_count = len(res.get("materialized_log", []))
         exp = res.get("explainability", {})
         obs_count = exp.get("file_observations", 0)
 
@@ -189,7 +234,7 @@ def _run_session_command_impl(args):
                 fallback_concepts=exp.get("fallback_extractions", 0),
                 file_observations=exp.get("file_observations", 0),
                 index_stats=res.get("index_stats"),
-                retrieval_mode=eng.search.resolve_retrieval_mode()
+                retrieval_mode=eng.search.resolve_retrieval_mode(),
             )
         )
         if res.get("notification"):
@@ -214,6 +259,7 @@ def _run_session_command_impl(args):
 
     elif args.command == "reflect":
         from oem_knowledge.services.reflection import ReflectionService
+
         rs = ReflectionService(eng)
         res = rs.reflect_session(project, args.chat)
         if args.debug and "explainability" in res:
@@ -252,13 +298,23 @@ def _run_session_command_impl(args):
     elif args.command == "session-status":
         harness = eng._resolve_harness(project)
         active_session_file = harness / "state" / "active_session.json"
-        session_state = SessionState.load(active_session_file)
+        with FileLock(harness / "commit.lock", timeout=60.0):
+            session_state = SessionState.load(active_session_file)
 
         if not session_state:
-            print(render_panel("Session Status", ["No active session found."], status="info"))
+            print(
+                render_panel(
+                    "Session Status", ["No active session found."], status="info"
+                )
+            )
         else:
             import datetime
-            started_str = datetime.datetime.fromtimestamp(session_state.started_at).isoformat() if session_state.started_at else "unknown"
+
+            started_str = (
+                datetime.datetime.fromtimestamp(session_state.started_at).isoformat()
+                if session_state.started_at
+                else "unknown"
+            )
 
             # Check context injection
             context_exists = False
@@ -273,7 +329,9 @@ def _run_session_command_impl(args):
                     sdata = json.loads(session_state_file.read_text(encoding="utf-8"))
                     injected_count = len(sdata.get("last_injected_concepts", []))
                 except Exception as e:
-                    logging.warning(f"Failed to load session state details from {session_state_file}: {e}")
+                    logging.warning(
+                        f"Failed to load session state details from {session_state_file}: {e}"
+                    )
 
             # Determine reflection/materialization/outcome status
             is_running = session_state.status in ("started", "running")

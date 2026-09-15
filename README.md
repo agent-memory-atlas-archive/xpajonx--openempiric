@@ -34,6 +34,8 @@ v1.1.0 is a **ground-up architectural rebuild** of OpenEmpiric's core memory mod
 - **Bug fixes** — `knowledge_add_memory` schema mismatch fixed; `knowledge_reflect` now correctly processes structured events
 - **Engine.py shrunk** from ~1,640 lines to ~200 lines of thin orchestration
 
+See the [OEM memory scope contract](docs/oem-memory-scope-contract.md) for the shipped scope, identity, quota, and export boundaries.
+
 See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full changelog.
 
 ---

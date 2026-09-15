@@ -1,4 +1,6 @@
 from __future__ import annotations
+from contextlib import contextmanager, nullcontext
+import hashlib
 import json
 import logging
 import re
@@ -28,7 +30,8 @@ def _is_command_log_event(summary: str) -> bool:
         r"^Command\s+(?:execution|failed|succeeded):",
         r"^Tool\s+(?:call|result|execution):",
         r"^MCP\s+(?:call|result|tool):",
-        r"^Exit code:", r"^Output:\s*\n?FAILED:",
+        r"^Exit code:",
+        r"^Output:\s*\n?FAILED:",
         r"^Command `.*` executed with exit code",
         r"^Command `.*`\s*\n?Output:",
     ]
@@ -46,24 +49,69 @@ def is_ingestion_noise_event(event: dict) -> bool:
     source_type = (event.get("source_type") or "").lower()
     summary = str(event.get("summary") or "")
     evidence = str(event.get("evidence") or "")
-    path = str(event.get("source_path") or event.get("path") or event.get("report_path") or "").replace("\\", "/").lower()
+    path = (
+        str(
+            event.get("source_path")
+            or event.get("path")
+            or event.get("report_path")
+            or ""
+        )
+        .replace("\\", "/")
+        .lower()
+    )
     if event_type in {"telemetry", "command_log", "search_log"}:
         return True
-    if source_type in {"oem_session_report", "oem_runtime_log", "oem_generated", "openempiric_generated"} or source_type.startswith("oem_"):
+    if source_type in {
+        "oem_session_report",
+        "oem_runtime_log",
+        "oem_generated",
+        "openempiric_generated",
+    } or source_type.startswith("oem_"):
         return True
-    if any(marker in path.replace("\\", "/") for marker in (".oem/sessions", ".oem/session_reports", ".oem/reports", ".oem/.runtime", ".oem/state")):
+    if any(
+        marker in path.replace("\\", "/")
+        for marker in (
+            ".oem/sessions",
+            ".oem/session_reports",
+            ".oem/reports",
+            ".oem/.runtime",
+            ".oem/state",
+        )
+    ):
         return True
     command_log = _is_command_log_event(summary) or _is_command_log_event(evidence)
-    durable = {"failure", "decision", "outcome", "validation", "hypothesis", "experiment", "risk", "deprecation"}
-    runtime = source in {"opencode_hook", "orchestrator", "agent_runtime_signal"} and (source_type == "agent_runtime_signal" or source == "orchestrator")
-    recursive = re.search(r"session end / commit complete|session end completed|extracted knowledge events:|graph & index updates:|session duration:|tool calls:|^report:", f"{summary}\n{evidence}", re.IGNORECASE) is not None
+    durable = {
+        "failure",
+        "decision",
+        "outcome",
+        "validation",
+        "hypothesis",
+        "experiment",
+        "risk",
+        "deprecation",
+    }
+    runtime = source in {"opencode_hook", "orchestrator", "agent_runtime_signal"} and (
+        source_type == "agent_runtime_signal" or source == "orchestrator"
+    )
+    recursive = (
+        re.search(
+            r"session end / commit complete|session end completed|extracted knowledge events:|graph & index updates:|session duration:|tool calls:|^report:",
+            f"{summary}\n{evidence}",
+            re.IGNORECASE,
+        )
+        is not None
+    )
     if runtime:
         if event_type == "failure":
             return command_log
         if event_type in durable:
             return False
         return True
-    if recursive and source in {"opencode_hook", "orchestrator", "agent_runtime_signal"}:
+    if recursive and source in {
+        "opencode_hook",
+        "orchestrator",
+        "agent_runtime_signal",
+    }:
         return True
     if command_log:
         if source == "opencode_hook" and event_type == "failure":
@@ -86,7 +134,9 @@ def memory_quality_score(summary: str, evidence: str) -> float:
     if evidence and len(evidence) > 20:
         score += 0.3
     # Contains decision language
-    if re.search(r"\b(decided|chose|selected|picked|agreed|concluded)\b", summary, re.IGNORECASE):
+    if re.search(
+        r"\b(decided|chose|selected|picked|agreed|concluded)\b", summary, re.IGNORECASE
+    ):
         score += 0.2
     return min(score, 1.0)
 
@@ -101,6 +151,7 @@ def _parse_timestamp(val) -> float | None:
     if isinstance(val, str):
         try:
             from datetime import datetime
+
             iso_str = val.strip()
             if iso_str.endswith("Z"):
                 iso_str = iso_str[:-1] + "+00:00"
@@ -110,7 +161,31 @@ def _parse_timestamp(val) -> float | None:
     return None
 
 
-def resolve_user_identity() -> str | None:
+def extract_identity_from_metadata(metadata) -> str | None:
+    for key in ("user_id", "user_email", "identity", "oem_user_id"):
+        value = (
+            metadata.get(key)
+            if isinstance(metadata, dict)
+            else getattr(metadata, key, None)
+        )
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def extract_agent_identity_from_metadata(metadata) -> str | None:
+    for key in ("agent_id", "agent", "created_by"):
+        value = (
+            metadata.get(key)
+            if isinstance(metadata, dict)
+            else getattr(metadata, key, None)
+        )
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def resolve_user_identity(request_identity=None, request_metadata=None) -> str | None:
     """Resolve the current user identity with precedence: OEM_USER_ID > git user.email.
 
     The git probe is cached per process (it spawns a subprocess); the env var
@@ -122,10 +197,31 @@ def resolve_user_identity() -> str | None:
     import os
     import subprocess
 
-    # Precedence 1: explicit env var (uncached)
+    candidate = (
+        request_identity.strip() if isinstance(request_identity, str) else ""
+    ) or extract_identity_from_metadata(request_metadata)
     oem_user = os.environ.get("OEM_USER_ID", "").strip()
     if oem_user:
+        if candidate and candidate != oem_user:
+            logger.warning(
+                "Conflicting user identity sources: OEM_USER_ID=%s, request=%s",
+                oem_user,
+                candidate,
+            )
         return oem_user
+    if candidate:
+        cached_git = (
+            _GIT_IDENTITY_CACHE.get("value")
+            if _GIT_IDENTITY_CACHE.get("checked")
+            else None
+        )
+        if cached_git and cached_git != candidate:
+            logger.warning(
+                "Conflicting user identity sources: git user.email=%s, request=%s",
+                cached_git,
+                candidate,
+            )
+        return candidate
 
     if _GIT_IDENTITY_CACHE.get("checked"):
         return _GIT_IDENTITY_CACHE.get("value")
@@ -134,7 +230,9 @@ def resolve_user_identity() -> str | None:
     try:
         result = subprocess.run(
             ["git", "config", "user.email"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True,
+            text=True,
+            timeout=5,
         )
         git_email = result.stdout.strip()
         if git_email and result.returncode == 0:
@@ -146,20 +244,36 @@ def resolve_user_identity() -> str | None:
     return None
 
 
-def get_user_events_path() -> Path | None:
+def resolve_agent_identity(request_metadata=None, request_identity=None) -> str | None:
+    import os
+
+    env = os.environ.get("OEM_AGENT_ID", "").strip()
+    candidate = (
+        request_identity or ""
+    ).strip() or extract_agent_identity_from_metadata(request_metadata)
+    return env or candidate or None
+
+
+def user_identity_key(identity: str | None = None) -> str | None:
+    value = identity if identity is not None else resolve_user_identity()
+    value = value.strip() if isinstance(value, str) else ""
+    return hashlib.sha256(value.encode()).hexdigest() if value else None
+
+
+def get_user_events_path(identity: str | None = None) -> Path | None:
     """Get the path to user-scoped events file.
 
     Returns None if user identity cannot be resolved.
     """
-    user_id = resolve_user_identity()
-    if not user_id:
+    key = user_identity_key(identity)
+    if not key:
         return None
-    path = Path.home() / ".config" / "openempiric" / "user_events.jsonl"
-    return path
+    return Path.home() / ".config" / "openempiric" / "users" / key / "events.jsonl"
 
 
 class StateCorruptionError(ValueError):
     """Raised when state files (like the concept registry) contain corrupt or invalid JSON."""
+
     pass
 
 
@@ -169,6 +283,96 @@ class StateService:
 
     def _sfs(self, project: str | None = None) -> SecureFileSystem:
         return SecureFileSystem(self.engine._resolve_harness(project))
+
+    def canonical_project_path(self, project=None) -> str:
+        return str(self.engine._resolve_harness(project).parent.resolve(strict=False))
+
+    @contextmanager
+    def inline_memory_lock(self, project=None):
+        depth = getattr(self, "_inline_lock_depth", 0)
+        if depth:
+            self._inline_lock_depth = depth + 1
+            try:
+                yield
+            finally:
+                self._inline_lock_depth = depth
+            return
+        root = Path(self.canonical_project_path(project))
+        lock_path = root / ".oem" / "state" / "inline_memory.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(lock_path):
+            self._inline_lock_depth = 1
+            try:
+                yield
+            finally:
+                self._inline_lock_depth = 0
+
+    def count_inline_memory_events(
+        self, project=None, session_id="", scope="project", identity=None
+    ) -> int:
+        canonical = self.canonical_project_path(project)
+        session_id = str(session_id or "").strip()
+        scope = str(scope or "project").strip().casefold()
+        if scope == "user":
+            events = self.engine.user_store.load_events(identity)
+            count = 0
+            for event in events:
+                if not isinstance(event, dict):
+                    continue
+                if (
+                    event.get("source") != "inline_agent"
+                    or str(event.get("session_id") or "").strip() != session_id
+                ):
+                    continue
+                project_id = event.get("project_id")
+                if project_id:
+                    project_id_value = str(project_id).strip()
+                    try:
+                        project_id_path = str(
+                            Path(project_id_value).expanduser().resolve(strict=False)
+                        )
+                    except (OSError, ValueError):
+                        project_id_path = ""
+                    if (
+                        project_id_value == Path(canonical).name
+                        or project_id_path == canonical
+                    ):
+                        count += 1
+                else:
+                    legacy = str(event.get("project") or "").strip()
+                    if not legacy:
+                        continue
+                    try:
+                        legacy_path = str(
+                            Path(legacy).expanduser().resolve(strict=False)
+                        )
+                    except (OSError, ValueError):
+                        legacy_path = ""
+                    if legacy == Path(canonical).name or legacy_path == canonical:
+                        count += 1
+            return count
+
+        path = self.engine._events_path(project)
+        if not path.exists():
+            return 0
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return 0
+        count = 0
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                continue
+            if not isinstance(event, dict):
+                continue
+            if (
+                event.get("source") == "inline_agent"
+                and str(event.get("session_id") or "").strip() == session_id
+            ):
+                count += 1
+        return count
 
     def _load_registry(self, project: str | None = None, lock: bool = True) -> dict:
         # lock=False is only valid when caller already holds registry_path.with_suffix(".lock")
@@ -180,7 +384,9 @@ class StateService:
                     return json.loads(sfs.read_text(p))
                 except json.JSONDecodeError as e:
                     logger.error("Corrupt concept registry JSON at %s: %s", p, e)
-                    raise StateCorruptionError(f"Corrupt concept registry JSON at {p}: {e}") from e
+                    raise StateCorruptionError(
+                        f"Corrupt concept registry JSON at {p}: {e}"
+                    ) from e
                 except OSError as e:
                     logger.error("Failed to read concept registry at %s: %s", p, e)
                     raise
@@ -193,7 +399,9 @@ class StateService:
                         return json.loads(sfs.read_text(p))
                     except json.JSONDecodeError as e:
                         logger.error("Corrupt concept registry JSON at %s: %s", p, e)
-                        raise StateCorruptionError(f"Corrupt concept registry JSON at {p}: {e}") from e
+                        raise StateCorruptionError(
+                            f"Corrupt concept registry JSON at {p}: {e}"
+                        ) from e
                     except OSError as e:
                         logger.error("Failed to read concept registry at %s: %s", p, e)
                         raise
@@ -202,7 +410,9 @@ class StateService:
             logger.error("Timed out acquiring state lock for %s", p)
             raise
 
-    def _save_registry(self, registry: dict, project: str | None = None, lock: bool = True):
+    def _save_registry(
+        self, registry: dict, project: str | None = None, lock: bool = True
+    ):
         # lock=False is only valid when caller already holds registry_path.with_suffix(".lock")
         p = self.engine._registry_path(project)
         sfs = self._sfs(project)
@@ -225,7 +435,9 @@ class StateService:
             logger.error("Timed out acquiring state lock for %s", p)
             raise
 
-    def _atomic_save_registry_unlocked(self, registry: dict, project: str | None = None) -> None:
+    def _atomic_save_registry_unlocked(
+        self, registry: dict, project: str | None = None
+    ) -> None:
         p = self.engine._registry_path(project)
         sfs = self._sfs(project)
         verified = sfs.resolve_path(p)
@@ -258,7 +470,9 @@ class StateService:
             logger.warning("Failed to read outcomes file at %s: %s", outcomes_file, e)
             return sessions
         except Exception as e:
-            logger.warning("Unexpected error reading outcomes file at %s: %s", outcomes_file, e)
+            logger.warning(
+                "Unexpected error reading outcomes file at %s: %s", outcomes_file, e
+            )
             return sessions
 
         for line_idx, line in enumerate(content.splitlines(), start=1):
@@ -267,7 +481,12 @@ class StateService:
             try:
                 record = json.loads(line)
             except json.JSONDecodeError as e:
-                logger.warning("Skipping corrupt line %d in outcomes file %s: %s", line_idx, outcomes_file, e)
+                logger.warning(
+                    "Skipping corrupt line %d in outcomes file %s: %s",
+                    line_idx,
+                    outcomes_file,
+                    e,
+                )
                 continue
             sid = str(record.get("session_id") or "")
             if sid and sid not in seen:
@@ -284,7 +503,11 @@ class StateService:
             rid = result.get("id")
             if isinstance(rid, str):
                 candidates.append(rid)
-            meta = result.get("metadata", {}) if isinstance(result.get("metadata"), dict) else {}
+            meta = (
+                result.get("metadata", {})
+                if isinstance(result.get("metadata"), dict)
+                else {}
+            )
             for key in ("concept_id", "source", "source_path", "rel_path", "file_path"):
                 val = meta.get(key)
                 if isinstance(val, str):
@@ -342,9 +565,16 @@ class StateService:
                     self._atomic_save_registry_unlocked(registry, project)
         except LockTimeoutError:
             logger.error("Timed out acquiring state lock for %s", p)
-            return {"status": "error", "updated": 0, "concept_ids": [], "error": f"Lock timeout for {p}"}
+            return {
+                "status": "error",
+                "updated": 0,
+                "concept_ids": [],
+                "error": f"Lock timeout for {p}",
+            }
         except OSError as e:
-            logger.error("Failed to read/write registry for reference recording at %s: %s", p, e)
+            logger.error(
+                "Failed to read/write registry for reference recording at %s: %s", p, e
+            )
             return {"status": "error", "updated": 0, "concept_ids": [], "error": str(e)}
         except Exception as e:
             logger.warning("Failed to record concept references: %s", e)
@@ -352,7 +582,9 @@ class StateService:
 
         return {"status": "success", "updated": len(updated), "concept_ids": updated}
 
-    def _load_events(self, project: str | None = None, include_user: bool = False) -> list[dict]:
+    def _load_events(
+        self, project: str | None = None, include_user: bool = False
+    ) -> list[dict]:
         p = self.engine._events_path(project)
         sfs = self._sfs(project)
         events: list[dict] = []
@@ -373,38 +605,39 @@ class StateService:
                             ev_dict = json.loads(line)
                             events.append(self.engine.event_migrator.upcast(ev_dict))
                         except json.JSONDecodeError as e:
-                            logger.warning("Skipping corrupt event line %d in %s: %s", line_idx, p, e)
+                            logger.warning(
+                                "Skipping corrupt event line %d in %s: %s",
+                                line_idx,
+                                p,
+                                e,
+                            )
                             continue
         except LockTimeoutError:
             logger.error("Timed out acquiring state lock for %s", p)
             raise
 
         if include_user:
-            user_path = get_user_events_path()
-            if user_path and user_path.exists():
-                try:
-                    with open(user_path, "r") as f:
-                        for line in f:
-                            line = line.strip()
-                            if line:
-                                try:
-                                    ev = json.loads(line)
-                                    ev["scope"] = "user"
-                                    events.append(ev)
-                                except json.JSONDecodeError:
-                                    continue
-                except OSError:
-                    pass
+            for ev in self.engine.user_store.load_events():
+                ev["scope"] = "user"
+                events.append(ev)
 
         return events
 
-    def append_event(self, event: dict | KnowledgeEvent, project: str | None = None):
+    def append_event(
+        self, event: dict | KnowledgeEvent, project: str | None = None, *, lock=True
+    ):
         if isinstance(event, dict):
             event = KnowledgeEvent(**event)
+        if getattr(event, "source", None) == "inline_agent" and not getattr(
+            self, "_inline_lock_depth", 0
+        ):
+            with self.inline_memory_lock(project):
+                return self.append_event(event, project, lock=lock)
         p = self.engine._events_path(project)
         sfs = self._sfs(project)
         try:
-            with FileLock(p.with_suffix(".lock")):
+            lock_context = FileLock(p.with_suffix(".lock")) if lock else nullcontext()
+            with lock_context:
                 try:
                     sfs.append_text(p, event.model_dump_json() + "\n")
                 except OSError as e:
@@ -417,7 +650,57 @@ class StateService:
     def _append_event(self, event: dict | KnowledgeEvent, project: str | None = None):
         return self.append_event(event, project)
 
-    def append_events(self, events: list[dict | KnowledgeEvent], project: str | None = None):
+    def _event_append_bytes(self, events, project=None, *, lock=True):
+        p = self.engine._events_path(project)
+        sfs = self._sfs(project)
+
+        def build():
+            existing_ids = set()
+            if sfs.exists(p):
+                for line in sfs.read_text(p).splitlines():
+                    try:
+                        value = json.loads(line)
+                        event_id = value.get("event_id") or value.get("id")
+                        if event_id:
+                            existing_ids.add(event_id)
+                    except Exception:
+                        continue
+            output = []
+            for event in events:
+                if isinstance(event, dict):
+                    event = KnowledgeEvent(**event)
+                if event.event_id in existing_ids:
+                    continue
+                output.append(event.model_dump_json() + "\n")
+                existing_ids.add(event.event_id)
+            return "".join(output).encode("utf-8")
+
+        if lock:
+            with FileLock(p.with_suffix(".lock")):
+                return build()
+        return build()
+
+    _preview_append_bytes = _event_append_bytes
+
+    def append_events(
+        self,
+        events: list[dict | KnowledgeEvent],
+        project: str | None = None,
+        *,
+        lock=True,
+    ):
+        inline_batch = any(
+            (
+                event.get("source")
+                if isinstance(event, dict)
+                else getattr(event, "source", None)
+            )
+            == "inline_agent"
+            for event in events
+        )
+        if inline_batch and not getattr(self, "_inline_lock_depth", 0):
+            with self.inline_memory_lock(project):
+                return self.append_events(events, project, lock=lock)
         is_mocked = (
             hasattr(self._append_event, "mock")
             or hasattr(self._append_event, "_mock_self")
@@ -431,7 +714,8 @@ class StateService:
         p = self.engine._events_path(project)
         sfs = self._sfs(project)
         try:
-            with FileLock(p.with_suffix(".lock")):
+            lock_context = FileLock(p.with_suffix(".lock")) if lock else nullcontext()
+            with lock_context:
                 existing_ids = set()
                 if sfs.exists(p):
                     try:
@@ -445,7 +729,9 @@ class StateService:
                                 except Exception:
                                     pass
                     except Exception as e:
-                        logger.warning("Failed to read events file for deduplication: %s", e)
+                        logger.warning(
+                            "Failed to read events file for deduplication: %s", e
+                        )
 
                 try:
                     lines = []
@@ -455,6 +741,7 @@ class StateService:
                         if event.event_id in existing_ids:
                             continue
                         lines.append(event.model_dump_json() + "\n")
+                        existing_ids.add(event.event_id)
                     if lines:
                         sfs.append_text(p, "".join(lines))
                 except OSError as e:
@@ -497,6 +784,7 @@ class StateService:
         reserved_ids: set[str] | None = None,
     ) -> tuple[str, dict]:
         import difflib
+
         term_clean = re.sub(r"[^\w\s-]", "", term).strip().lower()
         if not term_clean:
             term_clean = term.strip().lower()
@@ -517,11 +805,13 @@ class StateService:
             candidates = [canon] + aliases
             for cand in candidates:
                 if difflib.SequenceMatcher(None, term_clean, cand).ratio() >= 0.85:
-                    if term not in data.get("aliases", []):
-                        data.setdefault("aliases", []).append(term)
+                    alias = term.strip().lower()
+                    if alias not in data.get("aliases", []):
+                        data.setdefault("aliases", []).append(alias)
                     return cid, data
 
         from oem_knowledge.concept_id import allocate_concept_id
+
         wiki_dir = self.engine._concepts_dir(project)
         new_id = allocate_concept_id(registry, wiki_dir, reserved_ids)
         if reserved_ids is not None:
@@ -593,7 +883,12 @@ class StateService:
             history_reason = f"Telemetry Correlation: Repeated failures (fitness: {fit_score * 100:.1f}%, failures: {fail_sessions}/{fail_sessions + succ_sessions}, confidence: {confidence}, evidence: {evidence_count})"
         elif current_status == "needs_review":
             # If it is already needs_review, it can only exit via deprecation or High Fitness promotion
-            if has_fitness and fit_score >= 0.80 and succ_sessions >= 2 and evidence_count >= 2:
+            if (
+                has_fitness
+                and fit_score >= 0.80
+                and succ_sessions >= 2
+                and evidence_count >= 2
+            ):
                 new_status = "validated"
                 history_reason = f"Telemetry Correlation: High fitness promotion from review (fitness: {fit_score * 100:.1f}%, successes: {succ_sessions}, evidence: {evidence_count})"
             else:
@@ -605,10 +900,21 @@ class StateService:
         elif (
             evidence_count >= 2
             or current_status == "validated"
-            or (has_fitness and fit_score >= 0.80 and succ_sessions >= 2 and evidence_count >= 2)
+            or (
+                has_fitness
+                and fit_score >= 0.80
+                and succ_sessions >= 2
+                and evidence_count >= 2
+            )
         ):
             new_status = "validated"
-            if has_fitness and fit_score >= 0.80 and succ_sessions >= 2 and evidence_count >= 2 and current_status not in ("validated", "canonical"):
+            if (
+                has_fitness
+                and fit_score >= 0.80
+                and succ_sessions >= 2
+                and evidence_count >= 2
+                and current_status not in ("validated", "canonical")
+            ):
                 history_reason = f"Telemetry Correlation: High fitness promotion (fitness: {fit_score * 100:.1f}%, successes: {succ_sessions}, evidence: {evidence_count})"
             else:
                 history_reason = f"Standard Validation: Evidence count ({evidence_count}) or status retention"
@@ -620,14 +926,16 @@ class StateService:
             history_reason = "Standard initialization as Candidate"
 
         if new_status != current_status:
-            cdata.setdefault("promotion_history", []).append({
-                "from_status": current_status,
-                "to_status": new_status,
-                "trigger_event": e_type,
-                "session_id": session_id,
-                "reason": history_reason,
-                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-            })
+            cdata.setdefault("promotion_history", []).append(
+                {
+                    "from_status": current_status,
+                    "to_status": new_status,
+                    "trigger_event": e_type,
+                    "session_id": session_id,
+                    "reason": history_reason,
+                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                }
+            )
 
         cdata["status"] = new_status
         return cdata
@@ -655,6 +963,7 @@ class StateService:
             }
 
         from oem_knowledge.identity_resolver import SemanticIdentityResolver
+
         resolver = SemanticIdentityResolver(self.engine)
         duplicates = resolver.scan_duplicates(project, threshold=threshold)
 
@@ -666,16 +975,26 @@ class StateService:
             }
 
         import difflib
-        status_ranks = {"canonical": 5, "validated": 4, "emerging": 3, "candidate": 2, "deprecated": 1}
+
+        status_ranks = {
+            "canonical": 5,
+            "validated": 4,
+            "emerging": 3,
+            "candidate": 2,
+            "deprecated": 1,
+        }
 
         def get_quality_score(cid: str, data: dict) -> tuple[int, int, float]:
             status_val = status_ranks.get(data.get("status", "candidate"), 2)
             ev_count = data.get("evidence_count", 0)
             from oem_knowledge.health import calculate_concept_health
+
             try:
                 h_score = calculate_concept_health(data)
             except Exception as e:
-                logger.warning("Failed to calculate health score for concept %s: %s", cid, e)
+                logger.warning(
+                    "Failed to calculate health score for concept %s: %s", cid, e
+                )
                 h_score = 0.0
             return (status_val, ev_count, h_score)
 
@@ -721,14 +1040,29 @@ class StateService:
                 content_primary = sfs.read_text(f_primary)
                 content_secondary = sfs.read_text(f_secondary)
             except OSError as e:
-                logger.warning("Failed to read concept files for merging (%s, %s): %s", f_primary, f_secondary, e)
+                logger.warning(
+                    "Failed to read concept files for merging (%s, %s): %s",
+                    f_primary,
+                    f_secondary,
+                    e,
+                )
                 continue
             except Exception as e:
-                logger.warning("Unexpected error reading concept files for merging (%s, %s): %s", f_primary, f_secondary, e)
+                logger.warning(
+                    "Unexpected error reading concept files for merging (%s, %s): %s",
+                    f_primary,
+                    f_secondary,
+                    e,
+                )
                 continue
 
             # Merge markdown contents
-            secondary_name = registry[cid_secondary].get("canonical_name", cid_secondary).replace("-", " ").title()
+            secondary_name = (
+                registry[cid_secondary]
+                .get("canonical_name", cid_secondary)
+                .replace("-", " ")
+                .title()
+            )
             merged_content = f"{content_primary.strip()}\n\n## Consolidated: {secondary_name}\n{content_secondary.strip()}"
             sfs.write_text(f_primary, merged_content, force_allow_truncation=True)
 
@@ -761,28 +1095,74 @@ class StateService:
                 try:
                     sfs.unlink(f)
                 except OSError as e:
-                    logger.warning("Failed to unlink temporary concept file %s during rebuild: %s", f, e)
+                    logger.warning(
+                        "Failed to unlink temporary concept file %s during rebuild: %s",
+                        f,
+                        e,
+                    )
                 except Exception as e:
-                    logger.warning("Unexpected error unlinking temporary concept file %s during rebuild: %s", f, e)
+                    logger.warning(
+                        "Unexpected error unlinking temporary concept file %s during rebuild: %s",
+                        f,
+                        e,
+                    )
 
         fitness_data = self.engine.fitness.calculate_fitness(project)
         events = self._load_events(project)
+        skipped_unassigned_event_details = []
         for event in events:
             if is_ingestion_noise_event(event):
                 continue
-            concept_candidates = event.get("concept_candidates", [])
-            primary_term = (
-                concept_candidates[0]
-                if concept_candidates
-                else event.get("concept", "General")
-            )
+            event_id = event.get("event_id") or event.get("id")
+            if "concept_candidates" in event:
+                candidates = (
+                    [
+                        c.strip()
+                        for c in event.get("concept_candidates", [])
+                        if isinstance(c, str) and c.strip()
+                    ]
+                    if isinstance(event.get("concept_candidates"), list)
+                    else []
+                )
+                if len(candidates) != 1:
+                    skipped_unassigned_event_details.append(
+                        {
+                            "session_id": event.get("session_id", "historical"),
+                            "event_id": event_id,
+                            "candidates": candidates,
+                            "concept": event.get("concept", ""),
+                            "reason": (
+                                "unassigned_no_concept_candidates"
+                                if not candidates
+                                else "ambiguous_concept_candidates"
+                            ),
+                            "action": "skipped",
+                        }
+                    )
+                    continue
+                primary_term = candidates[0]
+            else:
+                primary_term = event.get("concept", "")
+                if not isinstance(primary_term, str) or not primary_term.strip():
+                    skipped_unassigned_event_details.append(
+                        {
+                            "session_id": event.get("session_id", "historical"),
+                            "event_id": event_id,
+                            "candidates": [],
+                            "concept": primary_term,
+                            "reason": "unassigned_no_concept",
+                            "action": "skipped",
+                        }
+                    )
+                    continue
 
-            cid, cdata = self._resolve_concept(primary_term, temp_registry, project, reserved_ids)
+            cid, cdata = self._resolve_concept(
+                primary_term, temp_registry, project, reserved_ids
+            )
 
             if event.get("evidence"):
                 cdata["evidence_count"] = cdata.get("evidence_count", 0) + 1
 
-            event_id = event.get("event_id") or event.get("id")
             if event_id:
                 if "source_event_ids" not in cdata:
                     cdata["source_event_ids"] = []
@@ -810,8 +1190,12 @@ class StateService:
                     body = f"# {cdata['canonical_name'].replace('-', ' ').title()}\n\nThis concept is a validated organizational knowledge node.\n\n## Learnings\n"
 
                 concept_content = f"---\nconcept_id: {cid}\ncanonical_name: {cdata['canonical_name']}\nstatus: {cdata['status']}\nconfidence: {cdata['confidence']}\nevidence_count: {cdata['evidence_count']}\nsession_count: {cdata.get('session_count', 0)}\naliases: {json.dumps(cdata.get('aliases', []))}\nsource_event_ids: {json.dumps(cdata.get('source_event_ids', []))}\n---\n{body}"
-                self.engine.materialization._safe_write_concept_file(concept_file, concept_content, project)
-                self.engine.materialization._sync_index(cdata["canonical_name"], cid, project)
+                self.engine.materialization._safe_write_concept_file(
+                    concept_file, concept_content, project
+                )
+                self.engine.materialization._sync_index(
+                    cdata["canonical_name"], cid, project
+                )
                 materialized_log.append(cid)
 
         self.engine.search.index_all(force=True)
@@ -820,6 +1204,16 @@ class StateService:
             "status": "success",
             "message": "Registry rebuilt from events log.",
             "materialized": len(materialized_log),
+            "skipped_unassigned_events": sum(
+                d["reason"] == "unassigned_no_concept_candidates"
+                or d["reason"] == "unassigned_no_concept"
+                for d in skipped_unassigned_event_details
+            ),
+            "skipped_ambiguous_events": sum(
+                d["reason"] == "ambiguous_concept_candidates"
+                for d in skipped_unassigned_event_details
+            ),
+            "skipped_unassigned_event_details": skipped_unassigned_event_details,
         }
 
     def explain_concept(self, project: str | None = None, concept_id: str = "") -> dict:
@@ -831,6 +1225,7 @@ class StateService:
         events = self.engine.state.get_events(project, concept=cdata["canonical_name"])
 
         from oem_knowledge.health import calculate_concept_health
+
         health_score = calculate_concept_health(cdata)
 
         summary = {
@@ -859,11 +1254,15 @@ class StateService:
         pdata = registry[primary_id]
         sdata = registry[secondary_id]
 
-        new_aliases = set(
-            pdata.get("aliases", [])
-            + sdata.get("aliases", [])
-            + [sdata.get("canonical_name")]
-        )
+        new_aliases = {
+            normalized
+            for alias in (
+                pdata.get("aliases", [])
+                + sdata.get("aliases", [])
+                + [sdata.get("canonical_name")]
+            )
+            if (normalized := str(alias).strip().lower())
+        }
         pdata["aliases"] = list(new_aliases)
 
         pdata["evidence_count"] = pdata.get("evidence_count", 0) + sdata.get(
@@ -920,11 +1319,19 @@ class StateService:
                     resolved_session_id = state_data.get("session_id")
                 injected_concepts = state_data.get("last_injected_concepts", [])
             except json.JSONDecodeError as e:
-                logger.warning("Corrupt session state JSON at %s: %s", session_state_path, e)
+                logger.warning(
+                    "Corrupt session state JSON at %s: %s", session_state_path, e
+                )
             except OSError as e:
-                logger.warning("Failed to read session state at %s: %s", session_state_path, e)
+                logger.warning(
+                    "Failed to read session state at %s: %s", session_state_path, e
+                )
             except Exception as e:
-                logger.warning("Unexpected error reading session state at %s: %s", session_state_path, e)
+                logger.warning(
+                    "Unexpected error reading session state at %s: %s",
+                    session_state_path,
+                    e,
+                )
 
         if not resolved_session_id:
             resolved_session_id = f"session_{int(time.time() * 1000)}"
@@ -940,15 +1347,21 @@ class StateService:
         if metrics_file.exists():
             try:
                 metrics_data = json.loads(metrics_file.read_text(encoding="utf-8"))
-                concepts_injected = metrics_data.get("knowledge_usage", {}).get("concepts_injected", 0)
-                concepts_referenced = metrics_data.get("knowledge_usage", {}).get("concepts_referenced", 0)
+                concepts_injected = metrics_data.get("knowledge_usage", {}).get(
+                    "concepts_injected", 0
+                )
+                concepts_referenced = metrics_data.get("knowledge_usage", {}).get(
+                    "concepts_referenced", 0
+                )
                 search_count = metrics_data.get("retrieval", {}).get("search_count", 0)
             except json.JSONDecodeError as e:
                 logger.warning("Corrupt metrics JSON at %s: %s", metrics_file, e)
             except OSError as e:
                 logger.warning("Failed to read metrics at %s: %s", metrics_file, e)
             except Exception as e:
-                logger.warning("Unexpected error reading metrics at %s: %s", metrics_file, e)
+                logger.warning(
+                    "Unexpected error reading metrics at %s: %s", metrics_file, e
+                )
 
         # Handle default goal satisfaction based on binary outcome
         resolved_satisfaction = goal_satisfaction
@@ -982,13 +1395,20 @@ class StateService:
         # Create checkpoint on successful implementation milestones
         if outcome in ("success", "success_with_warnings"):
             from oem_knowledge.runtime.working_set import create_checkpoint
+
             try:
                 create_checkpoint(reason="implementation_success", project=project)
             except Exception as e:
-                logger.warning("Failed to create implementation_success checkpoint: %s", e)
+                logger.warning(
+                    "Failed to create implementation_success checkpoint: %s", e
+                )
 
         # Conditional structured handoff update — only for explicit project-level outcomes
-        if project and isinstance(project, str) and outcome in ("success", "failure", "partial"):
+        if (
+            project
+            and isinstance(project, str)
+            and outcome in ("success", "failure", "partial")
+        ):
             try:
                 self._update_structured_handoff(harness, project, resolved_session_id)
             except Exception as e:
@@ -1010,7 +1430,9 @@ class StateService:
             "metrics": log_entry["metrics"],
         }
 
-    def _update_structured_handoff(self, harness: Path, project_val: str, session_id: str) -> None:
+    def _update_structured_handoff(
+        self, harness: Path, project_val: str, session_id: str
+    ) -> None:
         """Update .oem/session-handoff.json with semantic active-work fields only.
         Never invent active_work_item from workspace root. Write only known values (or null/omit consistently).
         """
@@ -1021,7 +1443,9 @@ class StateService:
         import datetime
 
         handoff_json = harness / "session-handoff.json"
-        now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now_iso = datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
 
         current: dict = {}
         if handoff_json.exists():
@@ -1030,23 +1454,40 @@ class StateService:
             except (json.JSONDecodeError, OSError):
                 current = {}
 
-        existing_project = current.get("project_root") or current.get("project") or current.get("workspace_root")
-        existing_norm = _normalize_project_identity(existing_project) if existing_project else ""
+        existing_project = (
+            current.get("project_root")
+            or current.get("project")
+            or current.get("workspace_root")
+        )
+        existing_norm = (
+            _normalize_project_identity(existing_project) if existing_project else ""
+        )
         new_norm = _normalize_project_identity(project_val)
 
         if existing_norm == new_norm:
             return  # Same workspace, no update needed
 
         # Classify the supplied value
-        workspace_context = Path(project_val) if Path(project_val).is_absolute() else None
-        ws_candidate = classify_active_work_value(project_val, workspace_root=workspace_context)
-        workspace_root_val = project_val if ws_candidate == "workspace_root" else current.get("workspace_root")
+        workspace_context = (
+            Path(project_val) if Path(project_val).is_absolute() else None
+        )
+        ws_candidate = classify_active_work_value(
+            project_val, workspace_root=workspace_context
+        )
+        workspace_root_val = (
+            project_val
+            if ws_candidate == "workspace_root"
+            else current.get("workspace_root")
+        )
         memory_root_val = current.get("memory_root")
 
         # Do NOT invent active_work_item / topic / task from workspace root.
         # Only carry forward explicit previous values if present and not the workspace itself.
         active_work_item_val = current.get("active_work_item")
-        if active_work_item_val and classify_active_work_value(active_work_item_val) == "workspace_root":
+        if (
+            active_work_item_val
+            and classify_active_work_value(active_work_item_val) == "workspace_root"
+        ):
             active_work_item_val = None
         active_topic_val = current.get("active_topic")
         active_task_val = current.get("active_task")
@@ -1054,13 +1495,20 @@ class StateService:
         previous_entry: dict = {}
         if existing_project:
             previous_entry = {
-                "workspace_root": current.get("workspace_root") or (existing_project if classify_active_work_value(existing_project) == "workspace_root" else None),
+                "workspace_root": current.get("workspace_root")
+                or (
+                    existing_project
+                    if classify_active_work_value(existing_project) == "workspace_root"
+                    else None
+                ),
                 "updated_at": current.get("updated_at", now_iso),
             }
 
         payload: dict = {
             "schema_version": "1.0.0",
-            "workspace_root": str(Path(workspace_root_val).resolve()) if workspace_root_val and Path(workspace_root_val).is_absolute() else workspace_root_val,
+            "workspace_root": str(Path(workspace_root_val).resolve())
+            if workspace_root_val and Path(workspace_root_val).is_absolute()
+            else workspace_root_val,
             "memory_root": memory_root_val,
             "active_work_item": active_work_item_val,
             "active_topic": active_topic_val,
@@ -1074,7 +1522,11 @@ class StateService:
         }
 
         # Remove nulls for cleanliness (consistent with spec: do not invent)
-        payload = {k: v for k, v in payload.items() if v is not None or k in ("active_work_item", "active_topic", "active_task")}
+        payload = {
+            k: v
+            for k, v in payload.items()
+            if v is not None or k in ("active_work_item", "active_topic", "active_task")
+        }
 
         # Preserve other fields from current session-handoff.json
         for k, v in current.items():
@@ -1083,26 +1535,30 @@ class StateService:
 
         handoff_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
-    def detect_stale_concepts(self, n_sessions: int = 5, project: str | None = None) -> list[dict]:
+    def detect_stale_concepts(
+        self, n_sessions: int = 5, project: str | None = None
+    ) -> list[dict]:
         """Identify concepts that have not been referenced in the last N sessions."""
         try:
             registry = self._load_registry(project)
             completed_sessions = self._completed_session_ids(project)
             active_session_id = self._active_session_id(project)
         except Exception as e:
-            return [{
-                "concept_id": "all",
-                "canonical_name": "all",
-                "stale_status": "reference_history_unavailable",
-                "sessions_since_reference": None,
-                "last_referenced_session": "",
-                "last_referenced_at": None,
-                "last_reference_source": "unknown",
-                "reference_confidence": "unknown",
-                "severity": "warning",
-                "explanation": f"Cannot determine reference history due to registry or outcome file loading error: {e}",
-                "recommended_action": "Verify that your registry and outcome files exist and are readable."
-            }]
+            return [
+                {
+                    "concept_id": "all",
+                    "canonical_name": "all",
+                    "stale_status": "reference_history_unavailable",
+                    "sessions_since_reference": None,
+                    "last_referenced_session": "",
+                    "last_referenced_at": None,
+                    "last_reference_source": "unknown",
+                    "reference_confidence": "unknown",
+                    "severity": "warning",
+                    "explanation": f"Cannot determine reference history due to registry or outcome file loading error: {e}",
+                    "recommended_action": "Verify that your registry and outcome files exist and are readable.",
+                }
+            ]
 
         sessions_below_threshold = len(completed_sessions) < n_sessions
         last_n_sessions: set[str] = set()
@@ -1122,10 +1578,10 @@ class StateService:
 
             # Determine if we have any reference history
             is_empty_reference = (
-                not last_ref_session and
-                not last_ref_at and
-                (not last_ref_source or last_ref_source in ("unknown", "")) and
-                not legacy_sessions
+                not last_ref_session
+                and not last_ref_at
+                and (not last_ref_source or last_ref_source in ("unknown", ""))
+                and not legacy_sessions
             )
 
             if is_empty_reference:
@@ -1152,23 +1608,29 @@ class StateService:
                     explanation = "This registry concept lacks reference tracking fields entirely."
                     rec_action = "Interact with this concept to initialize its reference tracking metadata."
 
-                stale_concepts.append({
-                    "concept_id": cid,
-                    "canonical_name": cdata.get("canonical_name", cid),
-                    "last_referenced_session": "",
-                    "last_referenced_at": None,
-                    "last_reference_source": "unknown",
-                    "sessions_since_reference": None,
-                    "stale_status": stale_status,
-                    "reference_confidence": "unknown",
-                    "severity": "info",
-                    "explanation": explanation,
-                    "recommended_action": rec_action,
-                })
+                stale_concepts.append(
+                    {
+                        "concept_id": cid,
+                        "canonical_name": cdata.get("canonical_name", cid),
+                        "last_referenced_session": "",
+                        "last_referenced_at": None,
+                        "last_reference_source": "unknown",
+                        "sessions_since_reference": None,
+                        "stale_status": stale_status,
+                        "reference_confidence": "unknown",
+                        "severity": "info",
+                        "explanation": explanation,
+                        "recommended_action": rec_action,
+                    }
+                )
                 continue
 
             # Current active session — not stale; sessions_since_reference = 0
-            if last_ref_session and active_session_id and last_ref_session == active_session_id:
+            if (
+                last_ref_session
+                and active_session_id
+                and last_ref_session == active_session_id
+            ):
                 continue
 
             # Has a known completed-session reference
@@ -1177,60 +1639,74 @@ class StateService:
                     continue
                 if last_ref_session in last_n_sessions:
                     continue
-                sessions_since = len(completed_sessions) - completed_sessions.index(last_ref_session) - 1
-                stale_concepts.append({
-                    "concept_id": cid,
-                    "canonical_name": cdata.get("canonical_name", cid),
-                    "last_referenced_session": last_ref_session,
-                    "last_referenced_at": last_ref_at,
-                    "last_reference_source": last_ref_source,
-                    "sessions_since_reference": sessions_since,
-                    "stale_status": "stale",
-                    "reference_confidence": "high",
-                    "severity": "warning",
-                    "explanation": "This concept has not been referenced in the last N sessions.",
-                    "recommended_action": "Touch or reference this concept if it is still valid, or prune it if it is obsolete.",
-                })
+                sessions_since = (
+                    len(completed_sessions)
+                    - completed_sessions.index(last_ref_session)
+                    - 1
+                )
+                stale_concepts.append(
+                    {
+                        "concept_id": cid,
+                        "canonical_name": cdata.get("canonical_name", cid),
+                        "last_referenced_session": last_ref_session,
+                        "last_referenced_at": last_ref_at,
+                        "last_reference_source": last_ref_source,
+                        "sessions_since_reference": sessions_since,
+                        "stale_status": "stale",
+                        "reference_confidence": "high",
+                        "severity": "warning",
+                        "explanation": "This concept has not been referenced in the last N sessions.",
+                        "recommended_action": "Touch or reference this concept if it is still valid, or prune it if it is obsolete.",
+                    }
+                )
                 continue
 
             # Legacy sessions field
-            reliable_legacy_sessions = [s for s in legacy_sessions if s in completed_sessions]
+            reliable_legacy_sessions = [
+                s for s in legacy_sessions if s in completed_sessions
+            ]
             if reliable_legacy_sessions:
                 if sessions_below_threshold:
                     continue
                 last_legacy = reliable_legacy_sessions[-1]
                 if last_legacy in last_n_sessions:
                     continue
-                sessions_since = len(completed_sessions) - completed_sessions.index(last_legacy) - 1
-                stale_concepts.append({
-                    "concept_id": cid,
-                    "canonical_name": cdata.get("canonical_name", cid),
-                    "last_referenced_session": last_legacy,
-                    "last_referenced_at": None,
-                    "last_reference_source": "legacy_sessions",
-                    "sessions_since_reference": sessions_since,
-                    "stale_status": "stale",
-                    "reference_confidence": "legacy",
-                    "severity": "warning",
-                    "explanation": "This concept has not been referenced in the last N sessions.",
-                    "recommended_action": "Touch or reference this concept if it is still valid, or prune it if it is obsolete.",
-                })
+                sessions_since = (
+                    len(completed_sessions) - completed_sessions.index(last_legacy) - 1
+                )
+                stale_concepts.append(
+                    {
+                        "concept_id": cid,
+                        "canonical_name": cdata.get("canonical_name", cid),
+                        "last_referenced_session": last_legacy,
+                        "last_referenced_at": None,
+                        "last_reference_source": "legacy_sessions",
+                        "sessions_since_reference": sessions_since,
+                        "stale_status": "stale",
+                        "reference_confidence": "legacy",
+                        "severity": "warning",
+                        "explanation": "This concept has not been referenced in the last N sessions.",
+                        "recommended_action": "Touch or reference this concept if it is still valid, or prune it if it is obsolete.",
+                    }
+                )
                 continue
 
             # Has reference timestamp or session but not in completed_sessions — surface even below threshold
-            stale_concepts.append({
-                "concept_id": cid,
-                "canonical_name": cdata.get("canonical_name", cid),
-                "last_referenced_session": last_ref_session,
-                "last_referenced_at": last_ref_at,
-                "last_reference_source": last_ref_source,
-                "sessions_since_reference": None,
-                "stale_status": "reference_session_missing",
-                "reference_confidence": "unknown",
-                "severity": "info",
-                "explanation": "The last referenced session ID exists in the concept metadata but is missing from the known completed sessions.",
-                "recommended_action": "This can happen if session history was pruned or cleared. Surface this concept in a new session to refresh the metadata.",
-            })
+            stale_concepts.append(
+                {
+                    "concept_id": cid,
+                    "canonical_name": cdata.get("canonical_name", cid),
+                    "last_referenced_session": last_ref_session,
+                    "last_referenced_at": last_ref_at,
+                    "last_reference_source": last_ref_source,
+                    "sessions_since_reference": None,
+                    "stale_status": "reference_session_missing",
+                    "reference_confidence": "unknown",
+                    "severity": "info",
+                    "explanation": "The last referenced session ID exists in the concept metadata but is missing from the known completed sessions.",
+                    "recommended_action": "This can happen if session history was pruned or cleared. Surface this concept in a new session to refresh the metadata.",
+                }
+            )
             continue
 
         return stale_concepts
@@ -1254,7 +1730,10 @@ class StateService:
                     canon = cdata.get("canonical_name", concept)
                     match_values.add(canon.strip().replace(" ", "-").lower())
                 match_values.add(concept.strip().replace(" ", "-").lower())
-                candidates_clean = [c.strip().replace(" ", "-").lower() for c in ev.get("concept_candidates", [])]
+                candidates_clean = [
+                    c.strip().replace(" ", "-").lower()
+                    for c in ev.get("concept_candidates", [])
+                ]
                 if not match_values.intersection(candidates_clean):
                     continue
             if event_type and ev.get("event_type", "").lower() != event_type.lower():

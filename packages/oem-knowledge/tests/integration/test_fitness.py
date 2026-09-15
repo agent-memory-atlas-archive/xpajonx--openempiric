@@ -27,32 +27,43 @@ def test_calculate_fitness_basic(tmp_proj):
             "canonical_name": "knowledge-fitness",
             "aliases": ["fitness-engine"],
             "evidence_count": 5,
-            "status": "canonical"
+            "status": "canonical",
         },
         "concept_002": {
             "concept_id": "concept_002",
             "canonical_name": "outcome-tracking",
             "aliases": [],
             "evidence_count": 3,
-            "status": "validated"
-        }
+            "status": "validated",
+        },
     }
     eng.state._save_registry(registry, tmp_proj)
 
     # Record some session outcomes
     # Session 1: success, retrieved concept_001, referenced concept_001
-    eng.state.record_outcome("success", ["concept_001"], "reason 1", "session_1", tmp_proj)
+    eng.state.record_outcome(
+        "success", ["concept_001"], "reason 1", "session_1", tmp_proj
+    )
     # Session 2: failure, retrieved concept_001, referenced concept_001
-    eng.state.record_outcome("failure", ["concept_001"], "reason 2", "session_2", tmp_proj)
+    eng.state.record_outcome(
+        "failure", ["concept_001"], "reason 2", "session_2", tmp_proj
+    )
     # Session 3: success, retrieved concept_001 & concept_002, referenced only concept_001 (concept_002 ignored)
     # We simulate this by writing directly or writing session state
     state_dir = Path(tmp_proj) / OEM_DIR / "state"
     session_state_file = state_dir / "session_state.json"
-    session_state_file.write_text(json.dumps({
-        "session_id": "session_3",
-        "last_injected_concepts": ["concept_001", "concept_002"]
-    }), encoding="utf-8")
-    eng.state.record_outcome("success", ["concept_001"], "reason 3", "session_3", tmp_proj)
+    session_state_file.write_text(
+        json.dumps(
+            {
+                "session_id": "session_3",
+                "last_injected_concepts": ["concept_001", "concept_002"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    eng.state.record_outcome(
+        "success", ["concept_001"], "reason 3", "session_3", tmp_proj
+    )
 
     fitness = eng.fitness.calculate_fitness(tmp_proj)
 
@@ -86,13 +97,19 @@ def test_concept_resolution_and_unregistered(tmp_proj):
             "canonical_name": "knowledge-fitness",
             "aliases": ["fitness-engine"],
             "evidence_count": 2,
-            "status": "canonical"
+            "status": "canonical",
         }
     }
     eng.state._save_registry(registry, tmp_proj)
 
     # Record outcome referencing concept using alias and canonical name, and unregistered concept
-    eng.state.record_outcome("success", ["fitness-engine", "unregistered-concept"], None, "session_1", tmp_proj)
+    eng.state.record_outcome(
+        "success",
+        ["fitness-engine", "unregistered-concept"],
+        None,
+        "session_1",
+        tmp_proj,
+    )
 
     fitness = eng.fitness.calculate_fitness(tmp_proj)
 
@@ -117,7 +134,7 @@ def test_legacy_outcome_log_fallback(tmp_proj):
             "concept_id": "concept_001",
             "canonical_name": "knowledge-fitness",
             "aliases": [],
-            "status": "canonical"
+            "status": "canonical",
         }
     }
     eng.state._save_registry(registry, tmp_proj)
@@ -125,13 +142,19 @@ def test_legacy_outcome_log_fallback(tmp_proj):
     # Write outcome record directly without retrieved_concepts
     outcomes_file = Path(tmp_proj) / OEM_DIR / "state" / "outcomes.jsonl"
     outcomes_file.parent.mkdir(parents=True, exist_ok=True)
-    outcomes_file.write_text(json.dumps({
-        "schema_version": 1,
-        "session_id": "session_legacy",
-        "outcome": "success",
-        "referenced_concepts": ["concept_001"],
-        "timestamp": "2026-06-04T00:00:00Z"
-    }) + "\n", encoding="utf-8")
+    outcomes_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "session_id": "session_legacy",
+                "outcome": "success",
+                "referenced_concepts": ["concept_001"],
+                "timestamp": "2026-06-04T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
 
     fitness = eng.fitness.calculate_fitness(tmp_proj)
     assert fitness["concept_001"].retrieved == 1
@@ -152,7 +175,7 @@ def test_dashboard_composite_ranking(tmp_proj):
             "aliases": [],
             "evidence_count": 20,
             "confidence": 5,
-            "status": "canonical"
+            "status": "canonical",
         },
         "concept_b": {
             "concept_id": "concept_b",
@@ -160,14 +183,16 @@ def test_dashboard_composite_ranking(tmp_proj):
             "aliases": [],
             "evidence_count": 1,
             "confidence": 2,
-            "status": "candidate"
+            "status": "candidate",
         },
     }
     eng.state._save_registry(registry, tmp_proj)
 
     # concept_a: 9/10 success rate but high evidence
     for i in range(9):
-        eng.state.record_outcome("success", ["concept_a"], None, f"session_a_{i}", tmp_proj)
+        eng.state.record_outcome(
+            "success", ["concept_a"], None, f"session_a_{i}", tmp_proj
+        )
     eng.state.record_outcome("failure", ["concept_a"], None, "session_a_fail", tmp_proj)
 
     # concept_b: 10/10 success rate but only 1 evidence
@@ -205,7 +230,7 @@ def test_dashboard_untested_concepts(tmp_proj):
             "aliases": [],
             "evidence_count": 0,
             "confidence": 1,
-            "status": "candidate"
+            "status": "candidate",
         }
     }
     eng.state._save_registry(registry, tmp_proj)
@@ -236,14 +261,20 @@ def test_fitness_promotion(tmp_proj):
     eng.state._save_registry(registry, tmp_proj)
 
     # 2 successes (High Fitness: 100%, succ_sessions=2, evidence=2)
-    eng.state.record_outcome("success", ["concept_candidate"], None, "session_1", tmp_proj)
-    eng.state.record_outcome("success", ["concept_candidate"], None, "session_2", tmp_proj)
+    eng.state.record_outcome(
+        "success", ["concept_candidate"], None, "session_1", tmp_proj
+    )
+    eng.state.record_outcome(
+        "success", ["concept_candidate"], None, "session_2", tmp_proj
+    )
 
     fitness = eng.fitness.calculate_fitness(tmp_proj)
 
     # Manually trigger evaluation
     cdata = registry["concept_candidate"]
-    cdata = eng.state.evaluate_concept_status(cdata, "observation", "session_3", fitness_data=fitness)
+    cdata = eng.state.evaluate_concept_status(
+        cdata, "observation", "session_3", fitness_data=fitness
+    )
 
     assert cdata["status"] == "validated"
     assert "Telemetry Correlation" in cdata["promotion_history"][-1]["reason"]
@@ -269,13 +300,17 @@ def test_fitness_demotion_needs_review(tmp_proj):
 
     # 3 failures (Repeated Failures: fitness < 60%, failed_sessions=3 >= min_failures=3)
     for i in range(3):
-        eng.state.record_outcome("failure", ["concept_validated"], None, f"session_fail_{i}", tmp_proj)
+        eng.state.record_outcome(
+            "failure", ["concept_validated"], None, f"session_fail_{i}", tmp_proj
+        )
 
     fitness = eng.fitness.calculate_fitness(tmp_proj)
 
     # Trigger evaluation
     cdata = registry["concept_validated"]
-    cdata = eng.state.evaluate_concept_status(cdata, "observation", "session_evaluation", fitness_data=fitness)
+    cdata = eng.state.evaluate_concept_status(
+        cdata, "observation", "session_evaluation", fitness_data=fitness
+    )
 
     assert cdata["status"] == "needs_review"
     assert "Telemetry Correlation" in cdata["promotion_history"][-1]["reason"]
@@ -304,9 +339,10 @@ def test_needs_review_materialization(tmp_proj):
     # Create dummy session reports to trigger materialize_concepts
     sessions_dir = Path(tmp_proj) / OEM_DIR / "sessions"
     sessions_dir.mkdir(parents=True, exist_ok=True)
-    
+
     session_report = sessions_dir / "session_20260604.md"
-    session_report.write_text("""# Session Report
+    session_report.write_text(
+        """# Session Report
 ```json
 {
   "knowledge_events": [
@@ -318,7 +354,9 @@ def test_needs_review_materialization(tmp_proj):
   ]
 }
 ```
-""", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
 
     # Run materialize_concepts
     eng.materialization.materialize_concepts(tmp_proj)
@@ -328,4 +366,3 @@ def test_needs_review_materialization(tmp_proj):
     content = concept_file.read_text(encoding="utf-8")
     assert "status: needs_review" in content
     assert "requires review due to repeated session failures." in content
-

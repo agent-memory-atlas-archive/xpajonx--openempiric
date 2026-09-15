@@ -3,6 +3,7 @@
 Implements EventStoreProtocol by delegating to StateService methods.
 Thin wrapper, zero behavioral change.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -22,9 +23,11 @@ class EventStore:
     def _state(self):
         return self._engine.state
 
-    def append_event(self, event: dict, project: str | None = None) -> None:
+    def append_event(
+        self, event: dict, project: str | None = None, *, lock=True
+    ) -> None:
         """Append a single event to the event log."""
-        self._state.append_event(event, project)
+        self._state.append_event(event, project, lock=lock)
 
     def append_events(self, events: list[dict], project: str | None = None) -> None:
         """Append multiple events atomically."""
@@ -40,11 +43,11 @@ class EventStore:
 
     def get_user_events_path(self) -> Path | None:
         """Return the path to the user events file."""
-        from oem_knowledge.services.state import get_user_events_path
-        return get_user_events_path()
+        return self._engine.user_store.get_events_path()
 
     def migrate_event_schema(self, event: dict) -> dict:
         """Upcast an event to the latest schema version."""
         from oem_knowledge.services.event_migration import EventMigrator
+
         migrator = EventMigrator(self._engine)
         return migrator.upcast(event)

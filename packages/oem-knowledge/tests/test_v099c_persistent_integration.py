@@ -14,6 +14,7 @@ Covers:
 - OpenCode instructions checklist
 - Unsupported scope returns not_implemented
 """
+
 from __future__ import annotations
 
 import json
@@ -58,6 +59,7 @@ def initialized_project(tmp_path):
 # Original v0.99C tests (preserved)
 # ---------------------------------------------------------------------------
 
+
 def test_manifest_creation_during_init(temp_project):
     project_dir, engine = temp_project
     engine.init_project(str(project_dir))
@@ -77,9 +79,13 @@ def test_manifest_updates_during_setup_opencode(temp_project):
     project_dir, engine = temp_project
     engine.init_project(str(project_dir))
 
-    with patch("oem_knowledge.cli.commands.system.Path.home") as mock_home, \
-         patch("oem_knowledge.cli.commands.system.check_mcp_server", return_value=(True, True, 5, "")):
-
+    with (
+        patch("oem_knowledge.cli.commands.system.Path.home") as mock_home,
+        patch(
+            "oem_knowledge.cli.commands.system.check_mcp_server",
+            return_value=(True, True, 5, ""),
+        ),
+    ):
         mock_home.return_value = project_dir / "user_home"
 
         parser = _setup_parser()
@@ -114,7 +120,9 @@ def test_run_agent_flags_handling(temp_project):
     parser = _setup_parser()
 
     # Test --no-init fails
-    args = parser.parse_args(["run", "opencode", "--no-init", "--project", str(project_dir)])
+    args = parser.parse_args(
+        ["run", "opencode", "--no-init", "--project", str(project_dir)]
+    )
     with pytest.raises(SystemExit) as excinfo:
         run_agent("opencode", engine, str(project_dir), args)
     assert excinfo.value.code == 1
@@ -126,19 +134,27 @@ def test_run_agent_flags_handling(temp_project):
         assert excinfo.value.code == 1
 
     # Test --init-if-missing initializes and proceeds
-    with patch("subprocess.Popen") as mock_popen, \
-         patch("subprocess.run") as mock_run, \
-         patch("oem_knowledge.cli.commands.system.cmd_setup_opencode") as mock_setup:
-
+    with (
+        patch("subprocess.Popen") as mock_popen,
+        patch("subprocess.run") as mock_run,
+        patch("oem_knowledge.cli.commands.system.cmd_setup_opencode") as mock_setup,
+    ):
         mock_process = MagicMock()
         mock_process.wait.return_value = 0
         mock_popen.return_value = mock_process
 
-        args = parser.parse_args([
-            "run", "opencode", "--init-if-missing",
-            "--project", str(project_dir),
-            "--skip-doctor", "--skip-session-start", "--skip-session-end",
-        ])
+        args = parser.parse_args(
+            [
+                "run",
+                "opencode",
+                "--init-if-missing",
+                "--project",
+                str(project_dir),
+                "--skip-doctor",
+                "--skip-session-start",
+                "--skip-session-end",
+            ]
+        )
 
         run_agent("opencode", engine, str(project_dir), args)
         assert engine.is_initialized(str(project_dir))
@@ -158,8 +174,11 @@ def test_ingestion_filter_exclusions():
 # New Addendum tests
 # ---------------------------------------------------------------------------
 
+
 class TestKnowledgeReadShape:
-    def test_knowledge_read_project_scope_returns_standard_shape(self, initialized_project):
+    def test_knowledge_read_project_scope_returns_standard_shape(
+        self, initialized_project
+    ):
         project_dir, engine = initialized_project
         res = engine.knowledge_read(project=str(project_dir), scope="project")
 
@@ -175,14 +194,20 @@ class TestKnowledgeReadShape:
 
         sections = res["sections"]
         for expected_key in (
-            "project", "runtime_status", "recent_sessions",
-            "important_concepts", "approved_skills",
-            "warnings", "suggested_next_searches",
+            "project",
+            "runtime_status",
+            "recent_sessions",
+            "important_concepts",
+            "approved_skills",
+            "warnings",
+            "suggested_next_searches",
         ):
             assert expected_key in sections, f"Missing section key: {expected_key}"
             assert isinstance(sections[expected_key], list)
 
-    def test_knowledge_read_includes_manifest_project_identity(self, initialized_project):
+    def test_knowledge_read_includes_manifest_project_identity(
+        self, initialized_project
+    ):
         project_dir, engine = initialized_project
         res = engine.knowledge_read(project=str(project_dir))
         project_section = res["sections"]["project"]
@@ -197,7 +222,9 @@ class TestKnowledgeReadShape:
         assert isinstance(runtime_status, list)
         assert len(runtime_status) > 0, "runtime_status should not be empty after init"
 
-    def test_knowledge_read_includes_recent_memory_when_available(self, initialized_project):
+    def test_knowledge_read_includes_recent_memory_when_available(
+        self, initialized_project
+    ):
         project_dir, engine = initialized_project
 
         # Write a fake outcomes entry
@@ -222,7 +249,9 @@ class TestKnowledgeReadShape:
             f"Expected session entry in recent_sessions: {recent}"
         )
 
-    def test_knowledge_read_includes_approved_skills_when_available(self, initialized_project):
+    def test_knowledge_read_includes_approved_skills_when_available(
+        self, initialized_project
+    ):
         project_dir, engine = initialized_project
         # Even with no skills, approved_skills should be a list (possibly empty)
         res = engine.knowledge_read(project=str(project_dir))
@@ -250,9 +279,7 @@ class TestKnowledgeReadReadOnly:
         # Snapshot mtimes
         def get_mtime_snapshot():
             return {
-                str(p): p.stat().st_mtime
-                for p in oem_dir.rglob("*")
-                if p.is_file()
+                str(p): p.stat().st_mtime for p in oem_dir.rglob("*") if p.is_file()
             }
 
         snapshot_before = get_mtime_snapshot()
@@ -269,7 +296,8 @@ class TestKnowledgeReadReadOnly:
 
         # Check no mtime changes
         modified = {
-            p for p in snapshot_before
+            p
+            for p in snapshot_before
             if p in snapshot_after and snapshot_after[p] != snapshot_before[p]
         }
         assert not modified, f"knowledge_read modified these files: {modified}"
@@ -278,9 +306,15 @@ class TestKnowledgeReadReadOnly:
         """Verify no embedding model or LLM is called."""
         project_dir, engine = initialized_project
 
-        with patch.object(type(engine), "model", new_callable=lambda: property(
-            lambda self: (_ for _ in ()).throw(AssertionError("LLM/embedding model accessed!"))
-        )):
+        with patch.object(
+            type(engine),
+            "model",
+            new_callable=lambda: property(
+                lambda self: (_ for _ in ()).throw(
+                    AssertionError("LLM/embedding model accessed!")
+                )
+            ),
+        ):
             # Should not raise AssertionError
             try:
                 res = engine.knowledge_read(project=str(project_dir))
@@ -292,8 +326,10 @@ class TestKnowledgeReadReadOnly:
         """Monkeypatch index/write to assert they're not called."""
         project_dir, engine = initialized_project
 
-        with patch.object(engine.search, "index_all") as mock_index, \
-             patch.object(engine.state, "_append_event") as mock_append:
+        with (
+            patch.object(engine.search, "index_all") as mock_index,
+            patch.object(engine.state, "_append_event") as mock_append,
+        ):
             engine.knowledge_read(project=str(project_dir))
             mock_index.assert_not_called()
             mock_append.assert_not_called()
@@ -316,7 +352,9 @@ class TestKnowledgeReadErrorPaths:
         # Must NOT have created .oem
         assert not (project_dir / ".oem").exists()
 
-    def test_knowledge_read_no_public_scope_returns_not_implemented(self, initialized_project):
+    def test_knowledge_read_no_public_scope_returns_not_implemented(
+        self, initialized_project
+    ):
         """Unsupported read scopes return a structured error with status 'error'."""
         project_dir, engine = initialized_project
         res = engine.knowledge_read(project=str(project_dir), scope="invalid_scope")
@@ -326,7 +364,7 @@ class TestKnowledgeReadErrorPaths:
     def test_knowledge_read_all_public_scopes_are_read_only(self, initialized_project):
         """All public scopes (project, recent, skills, health) must be read-only."""
         project_dir, engine = initialized_project
-        
+
         # Snapshot directory state
         files_before = set(project_dir.rglob("*"))
         mtimes_before = {f: f.stat().st_mtime for f in files_before if f.is_file()}
@@ -341,14 +379,16 @@ class TestKnowledgeReadErrorPaths:
             if f.is_file():
                 assert f.stat().st_mtime == mtimes_before[f], f"File {f} was mutated"
 
-    def test_knowledge_read_can_be_used_mid_task_without_mutation(self, initialized_project):
+    def test_knowledge_read_can_be_used_mid_task_without_mutation(
+        self, initialized_project
+    ):
         """knowledge_read can be called mid-task without mutating project state or running indexing."""
         project_dir, engine = initialized_project
         files_before = set(project_dir.rglob("*"))
-        
+
         res = engine.knowledge_read(project=str(project_dir), scope="project")
         assert res["status"] == "success"
-        
+
         files_after = set(project_dir.rglob("*"))
         assert files_before == files_after
 
@@ -357,6 +397,7 @@ class TestKnowledgeReadCLIAndMCP:
     def test_mcp_knowledge_read_registered(self):
         """knowledge_read tool must appear in the MCP server."""
         import asyncio
+
         try:
             from fastmcp import FastMCP
         except ImportError:
@@ -364,6 +405,7 @@ class TestKnowledgeReadCLIAndMCP:
 
         mcp = FastMCP("oem")
         from oem_knowledge.server import mount_tools
+
         mount_tools(mcp)
         tool_names = [t.name for t in asyncio.run(mcp.list_tools())]
         assert "knowledge_read" in tool_names, (
@@ -383,6 +425,7 @@ class TestKnowledgeReadInstructions:
     def test_opencode_instructions_call_knowledge_read_first(self):
         """The persistent instructions must list knowledge_preflight as step 1, knowledge_session_start as step 5, and knowledge_read as step 6."""
         from oem_knowledge.runtime.instructions import OEM_MEMORY_INSTRUCTIONS
+
         assert "knowledge_preflight" in OEM_MEMORY_INSTRUCTIONS
         assert "knowledge_session_start" in OEM_MEMORY_INSTRUCTIONS
         assert "knowledge_read" in OEM_MEMORY_INSTRUCTIONS
@@ -397,26 +440,39 @@ class TestKnowledgeReadInstructions:
     def test_opencode_instructions_include_session_start(self):
         """The instructions must call knowledge_session_start as step 5."""
         from oem_knowledge.runtime.instructions import OEM_MEMORY_INSTRUCTIONS
+
         assert "5. Call `knowledge_session_start`" in OEM_MEMORY_INSTRUCTIONS
 
     def test_opencode_instructions_describe_knowledge_read_as_learning_primitive(self):
         """The instructions must describe knowledge_read as a learning/orientation primitive."""
         from oem_knowledge.runtime.instructions import OEM_MEMORY_INSTRUCTIONS
-        assert "Use `knowledge_read` whenever you need orientation" in OEM_MEMORY_INSTRUCTIONS
-        assert "- `knowledge_read` teaches broad project context" in OEM_MEMORY_INSTRUCTIONS
 
-    def test_oem_run_print_instructions_mentions_read_as_orientation_not_startup_only(self, temp_project):
+        assert (
+            "Use `knowledge_read` whenever you need orientation"
+            in OEM_MEMORY_INSTRUCTIONS
+        )
+        assert (
+            "- `knowledge_read` teaches broad project context"
+            in OEM_MEMORY_INSTRUCTIONS
+        )
+
+    def test_oem_run_print_instructions_mentions_read_as_orientation_not_startup_only(
+        self, temp_project
+    ):
         """oem run opencode --print-instructions must print the orientation description for knowledge_read."""
         project_dir, engine = temp_project
         engine.init_project(str(project_dir))
 
         parser = _setup_parser()
-        args = parser.parse_args([
-            "run", "opencode", "--print-instructions", "--project", str(project_dir)
-        ])
+        args = parser.parse_args(
+            ["run", "opencode", "--print-instructions", "--project", str(project_dir)]
+        )
 
         captured = []
-        with patch("builtins.print", side_effect=lambda *a, **kw: captured.append(" ".join(str(x) for x in a))):
+        with patch(
+            "builtins.print",
+            side_effect=lambda *a, **kw: captured.append(" ".join(str(x) for x in a)),
+        ):
             with pytest.raises(SystemExit) as exc:
                 run_agent("opencode", engine, str(project_dir), args)
         assert exc.value.code == 0
@@ -430,25 +486,34 @@ class TestKnowledgeReadInstructions:
         engine.init_project(str(project_dir))
 
         parser = _setup_parser()
-        args = parser.parse_args([
-            "run", "opencode", "--print-instructions", "--project", str(project_dir)
-        ])
+        args = parser.parse_args(
+            ["run", "opencode", "--print-instructions", "--project", str(project_dir)]
+        )
 
         captured = []
-        with patch("builtins.print", side_effect=lambda *a, **kw: captured.append(" ".join(str(x) for x in a))):
+        with patch(
+            "builtins.print",
+            side_effect=lambda *a, **kw: captured.append(" ".join(str(x) for x in a)),
+        ):
             with pytest.raises(SystemExit) as exc:
                 run_agent("opencode", engine, str(project_dir), args)
         assert exc.value.code == 0
 
         output = "\n".join(captured)
-        assert "1. Before planning a non-trivial task, check `.oem/.runtime/preflight_context.md`" in output
+        assert (
+            "1. Before planning a non-trivial task, check `.oem/.runtime/preflight_context.md`"
+            in output
+        )
         assert "5. Call `knowledge_session_start`" in output
         assert "6. Use `knowledge_read`" in output
 
-    def test_context_memory_context_calls_knowledge_read_first(self, initialized_project):
+    def test_context_memory_context_calls_knowledge_read_first(
+        self, initialized_project
+    ):
         """Compiled runtime context must include OEM_MEMORY_INSTRUCTIONS."""
         project_dir, engine = initialized_project
         from oem_knowledge.runtime.context import _compile_oem_context
+
         ctx = _compile_oem_context(engine)
 
         mc = ctx["memory_context"]
@@ -458,16 +523,32 @@ class TestKnowledgeReadInstructions:
     def test_knowledge_search_instruction_is_specific_query_only(self):
         """The instructions must suggest knowledge_search for specific queries."""
         from oem_knowledge.runtime.instructions import OEM_MEMORY_INSTRUCTIONS
-        assert "Use `knowledge_search` when you have a specific memory query" in OEM_MEMORY_INSTRUCTIONS
-        assert "- `knowledge_search` retrieves specific memory" in OEM_MEMORY_INSTRUCTIONS
+
+        assert (
+            "Use `knowledge_search` when you have a specific memory query"
+            in OEM_MEMORY_INSTRUCTIONS
+        )
+        assert (
+            "- `knowledge_search` retrieves specific memory" in OEM_MEMORY_INSTRUCTIONS
+        )
 
     def test_reflect_instruction_mentions_structured_events_or_markers(self):
         """The instructions must suggest structured events or explicit markers for reflection."""
         from oem_knowledge.runtime.instructions import OEM_MEMORY_INSTRUCTIONS
-        assert "Use `knowledge_reflect` to record important decisions" in OEM_MEMORY_INSTRUCTIONS
-        assert "- Prefer structured events or explicit markers for reflection" in OEM_MEMORY_INSTRUCTIONS
+
+        assert (
+            "Use `knowledge_reflect` to record important decisions"
+            in OEM_MEMORY_INSTRUCTIONS
+        )
+        assert (
+            "- Prefer structured events or explicit markers for reflection"
+            in OEM_MEMORY_INSTRUCTIONS
+        )
 
     def test_session_end_instruction_required_before_finishing(self):
         """The instructions must state session_end is required before finishing."""
         from oem_knowledge.runtime.instructions import OEM_MEMORY_INSTRUCTIONS
-        assert "Call `knowledge_session_end` before finishing" in OEM_MEMORY_INSTRUCTIONS
+
+        assert (
+            "Call `knowledge_session_end` before finishing" in OEM_MEMORY_INSTRUCTIONS
+        )

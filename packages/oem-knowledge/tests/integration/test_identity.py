@@ -28,7 +28,7 @@ def test_semantic_identity_resolution(tmp_proj):
         "aliases": ["db migration", "schema upgrade"],
         "status": "validated",
         "confidence": 3,
-        "evidence_count": 3
+        "evidence_count": 3,
     }
     registry["concept_002"] = {
         "concept_id": "concept_002",
@@ -36,7 +36,7 @@ def test_semantic_identity_resolution(tmp_proj):
         "aliases": ["db migration", "schema migration"],
         "status": "validated",
         "confidence": 3,
-        "evidence_count": 3
+        "evidence_count": 3,
     }
     # A non-duplicate concept
     registry["concept_003"] = {
@@ -45,7 +45,7 @@ def test_semantic_identity_resolution(tmp_proj):
         "aliases": ["user auth", "oauth"],
         "status": "validated",
         "confidence": 3,
-        "evidence_count": 3
+        "evidence_count": 3,
     }
     eng.state._save_registry(registry, tmp_proj)
 
@@ -62,7 +62,7 @@ def test_semantic_identity_resolver_empty_registry(tmp_proj):
     eng = KnowledgeEngine(tmp_proj)
     eng.init_project(tmp_proj)
     resolver = SemanticIdentityResolver(eng)
-    
+
     # Empty registry should return empty list gracefully
     duplicates = resolver.scan_duplicates(tmp_proj)
     assert duplicates == []
@@ -78,7 +78,7 @@ def test_semantic_identity_resolver_extreme_thresholds(tmp_proj):
         "aliases": ["db migration"],
         "status": "validated",
         "confidence": 3,
-        "evidence_count": 3
+        "evidence_count": 3,
     }
     registry["concept_002"] = {
         "concept_id": "concept_002",
@@ -86,7 +86,7 @@ def test_semantic_identity_resolver_extreme_thresholds(tmp_proj):
         "aliases": ["db migration"],
         "status": "validated",
         "confidence": 3,
-        "evidence_count": 3
+        "evidence_count": 3,
     }
     eng.state._save_registry(registry, tmp_proj)
     resolver = SemanticIdentityResolver(eng)
@@ -105,18 +105,11 @@ def test_semantic_identity_resolver_missing_fields(tmp_proj):
     eng.init_project(tmp_proj)
     registry = eng.state._load_registry(tmp_proj)
     # Missing canonical_name and aliases fields completely
-    registry["concept_001"] = {
-        "concept_id": "concept_001",
-        "status": "validated"
-    }
-    registry["concept_002"] = {
-        "concept_id": "concept_002",
-        "status": "validated"
-    }
+    registry["concept_001"] = {"concept_id": "concept_001", "status": "validated"}
+    registry["concept_002"] = {"concept_id": "concept_002", "status": "validated"}
     eng.state._save_registry(registry, tmp_proj)
     resolver = SemanticIdentityResolver(eng)
 
     # Should not crash and return gracefully
     duplicates = resolver.scan_duplicates(tmp_proj, threshold=0.70)
     assert isinstance(duplicates, list)
-

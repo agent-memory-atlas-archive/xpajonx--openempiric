@@ -16,12 +16,22 @@ def fast_lock_timeouts():
     """Bound production lock waits in contention tests without changing production code."""
     original_init = FileLock.__init__
 
-    def init(lock, lock_path, timeout=10.0, stale_timeout=300.0, poll_interval=0.1, *args, **kwargs):
+    def init(
+        lock,
+        lock_path,
+        timeout=10.0,
+        stale_timeout=300.0,
+        poll_interval=0.1,
+        *args,
+        **kwargs,
+    ):
         if timeout >= 1.0:
             timeout = 0.1
         if poll_interval >= 0.05:
             poll_interval = 0.01
-        return original_init(lock, lock_path, timeout, stale_timeout, poll_interval, *args, **kwargs)
+        return original_init(
+            lock, lock_path, timeout, stale_timeout, poll_interval, *args, **kwargs
+        )
 
     with patch.object(FileLock, "__init__", init):
         yield
@@ -76,8 +86,9 @@ def test_dream_merge_preserves_merge_and_pending_registry_state(engine, tmp_path
         "secondary_name": "secondary-concept",
         "reason": "test merge",
     }
-    with patch.object(engine, "propose_merges", return_value=[proposal]), patch.object(
-        engine.search, "index_all", return_value={"status": "success"}
+    with (
+        patch.object(engine, "propose_merges", return_value=[proposal]),
+        patch.object(engine.search, "index_all", return_value={"status": "success"}),
     ):
         result = engine.dream(force=True, index_budget_seconds=0)
 
@@ -141,11 +152,15 @@ def test_learned_index_lock_contention_returns_error(engine):
     assert "lock" in text and ("fail" in text or "timeout" in text or "acqui" in text)
 
 
-def test_concurrent_learned_index_writers_keep_registry_and_chunks_consistent(engine, tmp_path):
+def test_concurrent_learned_index_writers_keep_registry_and_chunks_consistent(
+    engine, tmp_path
+):
     engine.search.set_retrieval_mode("bm25")
     wiki = tmp_path / "wiki"
     wiki.mkdir(parents=True)
-    (wiki / "note.md").write_text("# A small note\nThis is indexed content.\n", encoding="utf-8")
+    (wiki / "note.md").write_text(
+        "# A small note\nThis is indexed content.\n", encoding="utf-8"
+    )
     barrier = threading.Barrier(3)
     results = []
     errors = []
@@ -167,7 +182,9 @@ def test_concurrent_learned_index_writers_keep_registry_and_chunks_consistent(en
     assert not errors
     assert len(results) == 2
     assert all(result["status"] == "success" for result in results)
-    registry = json.loads((tmp_path / ".oem" / "state" / "file_registry.json").read_text())
+    registry = json.loads(
+        (tmp_path / ".oem" / "state" / "file_registry.json").read_text()
+    )
     assert isinstance(registry, dict)
     rows = engine.search.vector_store.conn.execute("SELECT id FROM chunks").fetchall()
     ids = [row[0] for row in rows]
@@ -201,5 +218,7 @@ def test_concurrent_user_store_appends_are_valid_jsonl(engine, tmp_path, monkeyp
         thread.join(timeout=10)
         assert not thread.is_alive()
     assert not errors
-    records = [json.loads(line) for line in user_path.read_text().splitlines() if line.strip()]
+    records = [
+        json.loads(line) for line in user_path.read_text().splitlines() if line.strip()
+    ]
     assert Counter(record["event_id"] for record in records) == Counter(expected)

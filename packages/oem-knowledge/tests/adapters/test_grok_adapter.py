@@ -30,7 +30,9 @@ def test_grok_discover_and_expected_path(tmp_path, monkeypatch):
     fake_home = tmp_path / "grokhome"
     sessions = fake_home / "sessions" / "%2Ftmp%2Fproj" / "session-xyz"
     sessions.mkdir(parents=True)
-    (sessions / "chat_history.jsonl").write_text('{"type":"user","content":"hi"}\n', encoding="utf-8")
+    (sessions / "chat_history.jsonl").write_text(
+        '{"type":"user","content":"hi"}\n', encoding="utf-8"
+    )
     (sessions / "summary.json").write_text("{}", encoding="utf-8")
 
     monkeypatch.setenv("GROK_HOME", str(fake_home))

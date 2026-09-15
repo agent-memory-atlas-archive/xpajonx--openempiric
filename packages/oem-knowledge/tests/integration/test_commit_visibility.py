@@ -7,7 +7,10 @@ from pathlib import Path
 import pytest
 
 from oem_knowledge.engine import KnowledgeEngine
-from oem_knowledge.runtime.supervisor import CommitProgressSupervisor, render_commit_complete_panel
+from oem_knowledge.runtime.supervisor import (
+    CommitProgressSupervisor,
+    render_commit_complete_panel,
+)
 
 
 def test_commit_progress_is_emitted():
@@ -38,7 +41,7 @@ def test_render_commit_complete_panel():
         duration=1.5,
         structured_events=2,
         fallback_concepts=1,
-        file_observations=0
+        file_observations=0,
     )
     assert "Session End Complete" in panel
     assert "Report: 2026-06-06.md" in panel

@@ -55,21 +55,40 @@ class TestMemoryTypeClassification:
         assert classify_memory_type(doc) == "failure"
 
     def test_command_source_dump_patterns_detected(self):
-        assert classify_memory_type("Command output: ls -la\n lots of files") == "command_log"
+        assert (
+            classify_memory_type("Command output: ls -la\n lots of files")
+            == "command_log"
+        )
         assert classify_memory_type("Shell output: some long trace") == "command_log"
-        assert classify_memory_type("Search results:\n[1] foo\n[2] bar\nknowledge_search(query=...)") == "search_log"
-        assert classify_memory_type("Full source dump\nFile contents:\ncat <<EOF\n...") == "source_dump"
+        assert (
+            classify_memory_type(
+                "Search results:\n[1] foo\n[2] bar\nknowledge_search(query=...)"
+            )
+            == "search_log"
+        )
+        assert (
+            classify_memory_type("Full source dump\nFile contents:\ncat <<EOF\n...")
+            == "source_dump"
+        )
 
     def test_command_log_event_filtered(self):
         from oem_knowledge.services.state import _is_command_log_event
-        assert _is_command_log_event("Command `npm install` executed with exit code 0") is True
+
+        assert (
+            _is_command_log_event("Command `npm install` executed with exit code 0")
+            is True
+        )
         assert _is_command_log_event("Exit code: 0") is True
         assert _is_command_log_event("Decided to use hybrid search") is False
 
     def test_memory_quality_score(self):
         from oem_knowledge.services.state import memory_quality_score
+
         # Good memory
-        s1 = memory_quality_score("Decided to use hybrid search because BM25 missed semantic matches", "Tested with 100 queries, hybrid returned 30% more relevant results")
+        s1 = memory_quality_score(
+            "Decided to use hybrid search because BM25 missed semantic matches",
+            "Tested with 100 queries, hybrid returned 30% more relevant results",
+        )
         assert s1 >= 0.6
         # Empty summary
         s2 = memory_quality_score("", "")
@@ -90,14 +109,19 @@ class TestQueryTargetExtraction:
         assert "2_Essay/expertise-debt/Essay_ID.md" in targets["full_paths"]
         assert "Essay_ID.md" in targets["filenames"]
         assert "Essay_ID" in targets["stems"]
-        assert any("2_Essay/expertise-debt" in d for d in targets.get("dirs", []) + targets.get("stems", []))
+        assert any(
+            "2_Essay/expertise-debt" in d
+            for d in targets.get("dirs", []) + targets.get("stems", [])
+        )
 
 
 class TestPhraseNormalization:
     def test_phrase_matching_normalizes_punctuation_and_stopwords(self):
         a = "do not modify file unless explicit"
         b = "do not modify the file unless user explicitly says to edit"
-        assert normalize_for_phrase(a) == normalize_for_phrase(b) or has_phrase_match(b, a)
+        assert normalize_for_phrase(a) == normalize_for_phrase(b) or has_phrase_match(
+            b, a
+        )
         # Should not falsely match unrelated
         unrelated = "write a completely different essay about poetry"
         assert not has_phrase_match(unrelated, a)
@@ -106,7 +130,11 @@ class TestPhraseNormalization:
         rule = "For Indonesian essays: inspect, understand tone, propose changes. Do not modify the file unless user explicitly says to edit. 'Continue working' means analyze."
         query = "For Indonesian essays continue working means analyze not write do not modify file unless explicit"
         # The rule text should trigger phrase matches
-        assert has_phrase_match(rule, "do not modify") or has_phrase_match(rule, "continue working") or has_phrase_match(rule, "unless explicit")
+        assert (
+            has_phrase_match(rule, "do not modify")
+            or has_phrase_match(rule, "continue working")
+            or has_phrase_match(rule, "unless explicit")
+        )
 
 
 class TestRankingBoosts:
@@ -176,7 +204,10 @@ class TestRankingBoosts:
             },
         ]
         ranked = rank_search_results("Essay_ID.md open project", candidates)
-        assert ranked[0]["ranking_boosts"].get("active_work_signal") == BOOST_ACTIVE_WORK_SIGNAL
+        assert (
+            ranked[0]["ranking_boosts"].get("active_work_signal")
+            == BOOST_ACTIVE_WORK_SIGNAL
+        )
 
     def test_search_log_downranked(self):
         candidates = [
@@ -239,7 +270,9 @@ class TestRankingBoosts:
                 "metadata": {},
             },
         ]
-        ranked = rank_search_results("2_Essay/expertise-debt/Essay_ID.md is the open project", candidates)
+        ranked = rank_search_results(
+            "2_Essay/expertise-debt/Essay_ID.md is the open project", candidates
+        )
         assert ranked[0]["id"] == "exact_dec"
         assert ranked[0]["memory_type"] == "decision"
 
@@ -252,7 +285,8 @@ class TestRankingBoosts:
         candidates = [
             {
                 "id": "unrelated",
-                "document": "NotebookLM code chunk about get_notebook and source_ids and chat.ask lots of implementation details " * 10,
+                "document": "NotebookLM code chunk about get_notebook and source_ids and chat.ask lots of implementation details "
+                * 10,
                 "score": 5.0,
                 "metadata": {},
             },
@@ -268,11 +302,24 @@ class TestRankingBoosts:
         assert ranked[0]["id"] == "rule"
         assert ranked[0]["memory_type"] == "decision"
 
-    def test_notebooklm_source_ids_workaround_memory_ranks_above_unrelated_code_chunks(self):
+    def test_notebooklm_source_ids_workaround_memory_ranks_above_unrelated_code_chunks(
+        self,
+    ):
         workaround = "Handoff: x-becoming-television GET_NOTEBOOK timeout workaround: pass source_ids explicitly to chat.ask"
         candidates = [
-            {"id": "unrelated1", "document": "NotebookLM implementation details source_ids chat.ask get_notebook " * 20, "score": 8.0, "metadata": {}},
-            {"id": "unrelated2", "document": "More code about NotebookLM and timeouts and source handling", "score": 7.5, "metadata": {}},
+            {
+                "id": "unrelated1",
+                "document": "NotebookLM implementation details source_ids chat.ask get_notebook "
+                * 20,
+                "score": 8.0,
+                "metadata": {},
+            },
+            {
+                "id": "unrelated2",
+                "document": "More code about NotebookLM and timeouts and source handling",
+                "score": 7.5,
+                "metadata": {},
+            },
             {"id": "workaround", "document": workaround, "score": 2.0, "metadata": {}},
         ]
         q = "x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround"
@@ -288,8 +335,18 @@ class TestRankingBoosts:
 
     def test_exact_phrase_match_boosts_decision_to_top(self):
         candidates = [
-            {"id": "log", "document": "Search results: " + ("essay project open " * 10), "score": 9.0, "metadata": {}},
-            {"id": "dec", "document": "Decision: Essay_ID.md is the open project", "score": 1.0, "metadata": {}},
+            {
+                "id": "log",
+                "document": "Search results: " + ("essay project open " * 10),
+                "score": 9.0,
+                "metadata": {},
+            },
+            {
+                "id": "dec",
+                "document": "Decision: Essay_ID.md is the open project",
+                "score": 1.0,
+                "metadata": {},
+            },
         ]
         ranked = rank_search_results("Essay_ID.md is the open project", candidates)
         assert ranked[0]["id"] == "dec"
@@ -320,30 +377,22 @@ class TestTechnicalQueryIntentDetection:
         assert targets.get("technical_intent") is False
 
     def test_debug_intent_detected(self):
-        targets = extract_query_targets(
-            "fix debug regression in source_ids code"
-        )
+        targets = extract_query_targets("fix debug regression in source_ids code")
         assert targets.get("debug_intent") is True
 
     def test_workaround_term_detected(self):
-        targets = extract_query_targets(
-            "workaround for GET_NOTEBOOK timeout"
-        )
+        targets = extract_query_targets("workaround for GET_NOTEBOOK timeout")
         assert targets.get("technical_intent") is True
 
     def test_camel_case_identifier_extracted(self):
-        targets = extract_query_targets(
-            "NotebookLM source_ids timeout workaround"
-        )
+        targets = extract_query_targets("NotebookLM source_ids timeout workaround")
         tech_ids = targets.get("technical_identifiers", [])
         assert any("source_ids" in t for t in tech_ids), (
             f"Should extract snake_case source_ids, got {tech_ids}"
         )
 
     def test_project_terms_extracted(self):
-        targets = extract_query_targets(
-            "x-becoming-television project workaround"
-        )
+        targets = extract_query_targets("x-becoming-television project workaround")
         project_terms = targets.get("project_terms", [])
         assert any("x-becoming-television" in p for p in project_terms), (
             f"Should detect project terms, got {project_terms}"
@@ -355,29 +404,37 @@ class TestTechnicalQueryIntentDetection:
 
 class TestSessionHandoffMemoryClassification:
     def test_handoff_heading_classified_as_technical_handoff(self):
-        assert classify_memory_type(
-            "Handoff: x-becoming-television GET_NOTEBOOK timeout workaround"
-        ) == "technical_handoff", "Handoff: prefix should be classified as technical_handoff"
+        assert (
+            classify_memory_type(
+                "Handoff: x-becoming-television GET_NOTEBOOK timeout workaround"
+            )
+            == "technical_handoff"
+        ), "Handoff: prefix should be classified as technical_handoff"
 
     def test_technical_heading_classified(self):
-        assert classify_memory_type(
-            "Technical Note: source_ids must be passed explicitly to chat.ask"
-        ) == "technical_handoff"
+        assert (
+            classify_memory_type(
+                "Technical Note: source_ids must be passed explicitly to chat.ask"
+            )
+            == "technical_handoff"
+        )
 
     def test_workaround_content_classified(self):
-        assert classify_memory_type(
-            "Some memory about a workaround for timeout issues"
-        ) == "workaround"
+        assert (
+            classify_memory_type("Some memory about a workaround for timeout issues")
+            == "workaround"
+        )
 
     def test_debug_note_heading_classified(self):
-        assert classify_memory_type(
-            "Bug: GET_NOTEBOOK returns empty result"
-        ) == "failure"  # Bug: maps to failure via FAILURE_PATTERNS
+        assert (
+            classify_memory_type("Bug: GET_NOTEBOOK returns empty result") == "failure"
+        )  # Bug: maps to failure via FAILURE_PATTERNS
 
     def test_debug_note_heading_different(self):
-        assert classify_memory_type(
-            "Debug Note: source_ids handling fails when empty"
-        ) == "debug_note"
+        assert (
+            classify_memory_type("Debug Note: source_ids handling fails when empty")
+            == "debug_note"
+        )
 
     def test_session_handoff_with_technical_terms_classified(self):
         doc = (
@@ -555,7 +612,10 @@ class TestGenericActiveProjectDownrank:
         assert "generic_active_project_for_technical" in penalties, (
             f"Expected penalty for generic active-project decision, got {list(penalties.keys())}"
         )
-        assert penalties["generic_active_project_for_technical"] == PENALTY_GENERIC_ACTIVE_PROJECT_FOR_TECHNICAL
+        assert (
+            penalties["generic_active_project_for_technical"]
+            == PENALTY_GENERIC_ACTIVE_PROJECT_FOR_TECHNICAL
+        )
 
     def test_active_project_decision_not_downranked_for_open_project_query(self):
         """Active-project decision should NOT be downranked for non-technical query."""
@@ -631,19 +691,50 @@ class TestDiagnosticsFields:
         # Build a document with many topic words but no exact path/phrase
         many_terms = " ".join([f"term{i}" for i in range(20)])
         candidates = [
-            {"id": "log", "document": "Command output: " + many_terms, "score": 10.0, "metadata": {}},
+            {
+                "id": "log",
+                "document": "Command output: " + many_terms,
+                "score": 10.0,
+                "metadata": {},
+            },
         ]
-        ranked = rank_search_results("term0 term1 term2 term3 term4 term5 term6 term7", candidates)
+        ranked = rank_search_results(
+            "term0 term1 term2 term3 term4 term5 term6 term7", candidates
+        )
         assert ranked[0]["ranking_boosts"].get("topic_match", 0) <= BOOST_TOPIC_MATCH
         assert "capped" in " ".join(ranked[0].get("ranking_reason", [])).lower()
 
 
 class TestTopicCapAndLargeChunks:
     def test_topic_match_hard_cap_even_with_many_terms(self):
-        many = " ".join(["essay", "project", "open", "decision", "indonesian", "workflow", "analyze", "modify", "explicit", "continue"] * 3)
+        many = " ".join(
+            [
+                "essay",
+                "project",
+                "open",
+                "decision",
+                "indonesian",
+                "workflow",
+                "analyze",
+                "modify",
+                "explicit",
+                "continue",
+            ]
+            * 3
+        )
         candidates = [
-            {"id": "biglog", "document": "Search results: " + many, "score": 20.0, "metadata": {}},
-            {"id": "dec", "document": "Decision: Essay_ID.md is the open project", "score": 1.0, "metadata": {}},
+            {
+                "id": "biglog",
+                "document": "Search results: " + many,
+                "score": 20.0,
+                "metadata": {},
+            },
+            {
+                "id": "dec",
+                "document": "Decision: Essay_ID.md is the open project",
+                "score": 1.0,
+                "metadata": {},
+            },
         ]
         ranked = rank_search_results("Essay_ID.md is the open project", candidates)
         # Even if log matches many terms, exact decision should win
@@ -654,13 +745,20 @@ class TestTopicCapAndLargeChunks:
         huge = "random text " * 300  # >1500 chars, no exact match
         candidates = [
             {"id": "huge", "document": huge, "score": 15.0, "metadata": {}},
-            {"id": "dec", "document": "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project", "score": 1.0, "metadata": {}},
+            {
+                "id": "dec",
+                "document": "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project",
+                "score": 1.0,
+                "metadata": {},
+            },
         ]
-        ranked = rank_search_results("2_Essay/expertise-debt/Essay_ID.md is the open project", candidates)
+        ranked = rank_search_results(
+            "2_Essay/expertise-debt/Essay_ID.md is the open project", candidates
+        )
         assert ranked[0]["id"] == "dec"
 
     def test_large_chunk_penalty_skipped_for_exact_decision(self):
-        huge_dec = ("Decision: Essay_ID.md is the open project. " + "context " * 400)
+        huge_dec = "Decision: Essay_ID.md is the open project. " + "context " * 400
         candidates = [
             {"id": "huge_dec", "document": huge_dec, "score": 1.0, "metadata": {}},
         ]
@@ -700,16 +798,28 @@ class TestMemoryStopwordFloodingAndGenericGuardrails:
 
     def test_memory_ranking_stopwords_do_not_contribute_topic_match(self):
         candidates = [
-            {"id": "doc1", "document": "the for showing context", "score": 1.0, "metadata": {}}
+            {
+                "id": "doc1",
+                "document": "the for showing context",
+                "score": 1.0,
+                "metadata": {},
+            }
         ]
         ranked = rank_search_results("the for", candidates)
         assert "topic_match" not in ranked[0]["ranking_boosts"]
 
     def test_memory_ranking_generic_only_query_does_not_create_strong_match(self):
         candidates = [
-            {"id": "doc1", "document": "Decision: current project state review health", "score": 1.0, "metadata": {}}
+            {
+                "id": "doc1",
+                "document": "Decision: current project state review health",
+                "score": 1.0,
+                "metadata": {},
+            }
         ]
-        ranked = rank_search_results("continue working on current project state", candidates)
+        ranked = rank_search_results(
+            "continue working on current project state", candidates
+        )
         assert ranked[0]["score"] <= 5.0
 
     def test_fix_story_page_layout_does_not_match_indonesian_essay_workflow(self):
@@ -718,7 +828,12 @@ class TestMemoryStopwordFloodingAndGenericGuardrails:
             "Do not modify the file unless user explicitly says to edit. Continue working means analyze, not write."
         )
         candidates = [
-            {"id": "indo", "document": indonesian_essay_workflow, "score": 1.0, "metadata": {}}
+            {
+                "id": "indo",
+                "document": indonesian_essay_workflow,
+                "score": 1.0,
+                "metadata": {},
+            }
         ]
         ranked = rank_search_results("fix the story page responsive layout", candidates)
         reasons = ranked[0]["ranking_reason"]
@@ -727,13 +842,17 @@ class TestMemoryStopwordFloodingAndGenericGuardrails:
         assert not any("topic match capped: 1 terms -> +0.5" in r for r in reasons)
 
     def test_technical_identifiers_still_match_after_stopword_filtering(self):
-        targets = extract_query_targets("GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround")
+        targets = extract_query_targets(
+            "GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround"
+        )
         assert "GET_NOTEBOOK" in targets["identifiers"]
         assert "source_ids" in targets["identifiers"]
         assert "chat.ask" in targets["identifiers"]
 
     def test_exact_path_matching_still_works_after_stopword_filtering(self):
-        targets = extract_query_targets("2_Essay/expertise-debt/Essay_ID.md is the open project")
+        targets = extract_query_targets(
+            "2_Essay/expertise-debt/Essay_ID.md is the open project"
+        )
         assert "2_Essay/expertise-debt/Essay_ID.md" in targets["full_paths"]
         assert "Essay_ID.md" in targets["filenames"]
         assert "Essay_ID" in targets["stems"]
@@ -763,29 +882,69 @@ class TestMemoryStopwordFloodingAndGenericGuardrails:
 
     def test_t1_t2_t3_assert_rank_one_after_stopword_filtering(self):
         t1_cand = [
-            {"id": "other", "document": "Some other document", "score": 1.0, "metadata": {}},
-            {"id": "t1", "document": "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project", "score": 1.0, "metadata": {}},
+            {
+                "id": "other",
+                "document": "Some other document",
+                "score": 1.0,
+                "metadata": {},
+            },
+            {
+                "id": "t1",
+                "document": "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project",
+                "score": 1.0,
+                "metadata": {},
+            },
         ]
-        ranked_t1 = rank_search_results("2_Essay/expertise-debt/Essay_ID.md is the open project", t1_cand)
+        ranked_t1 = rank_search_results(
+            "2_Essay/expertise-debt/Essay_ID.md is the open project", t1_cand
+        )
         assert ranked_t1[0]["id"] == "t1"
 
         t2_cand = [
-            {"id": "other", "document": "Some other document", "score": 1.0, "metadata": {}},
-            {"id": "t2", "document": "Decision: For Indonesian essays: inspect, understand tone, propose changes.", "score": 1.0, "metadata": {}},
+            {
+                "id": "other",
+                "document": "Some other document",
+                "score": 1.0,
+                "metadata": {},
+            },
+            {
+                "id": "t2",
+                "document": "Decision: For Indonesian essays: inspect, understand tone, propose changes.",
+                "score": 1.0,
+                "metadata": {},
+            },
         ]
-        ranked_t2 = rank_search_results("For Indonesian essays continue working means analyze not write do not modify file unless explicit", t2_cand)
+        ranked_t2 = rank_search_results(
+            "For Indonesian essays continue working means analyze not write do not modify file unless explicit",
+            t2_cand,
+        )
         assert ranked_t2[0]["id"] == "t2"
 
         t3_cand = [
-            {"id": "other", "document": "Some other document", "score": 1.0, "metadata": {}},
-            {"id": "t3", "document": "Handoff: x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround", "score": 1.0, "metadata": {}},
+            {
+                "id": "other",
+                "document": "Some other document",
+                "score": 1.0,
+                "metadata": {},
+            },
+            {
+                "id": "t3",
+                "document": "Handoff: x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround",
+                "score": 1.0,
+                "metadata": {},
+            },
         ]
-        ranked_t3 = rank_search_results("x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround", t3_cand)
+        ranked_t3 = rank_search_results(
+            "x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround",
+            t3_cand,
+        )
         assert ranked_t3[0]["id"] == "t3"
 
 
 class TestRelevanceFloorRefinements:
-    def test_active_work_pattern_in_document_does_not_unlock_type_boost_for_unrelated_query(self):
+    def test_active_work_pattern_in_document_does_not_unlock_type_boost_for_unrelated_query(
+        self,
+    ):
         candidates = [
             {
                 "id": "mem1",
@@ -863,29 +1022,68 @@ class TestRelevanceFloorRefinements:
 
     def test_t1_t2_t3_strict_rank_one_after_relevance_floor(self):
         t1_cand = [
-            {"id": "other", "document": "Failure: some other document", "score": 1.0, "metadata": {}},
-            {"id": "t1", "document": "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project", "score": 1.0, "metadata": {}},
+            {
+                "id": "other",
+                "document": "Failure: some other document",
+                "score": 1.0,
+                "metadata": {},
+            },
+            {
+                "id": "t1",
+                "document": "Decision: 2_Essay/expertise-debt/Essay_ID.md is the open project",
+                "score": 1.0,
+                "metadata": {},
+            },
         ]
-        ranked_t1 = rank_search_results("2_Essay/expertise-debt/Essay_ID.md is the open project", t1_cand)
+        ranked_t1 = rank_search_results(
+            "2_Essay/expertise-debt/Essay_ID.md is the open project", t1_cand
+        )
         assert ranked_t1[0]["id"] == "t1"
 
         t2_cand = [
-            {"id": "other", "document": "Failure: some other document", "score": 1.0, "metadata": {}},
-            {"id": "t2", "document": "Decision: For Indonesian essays: inspect, understand tone, propose changes.", "score": 1.0, "metadata": {}},
+            {
+                "id": "other",
+                "document": "Failure: some other document",
+                "score": 1.0,
+                "metadata": {},
+            },
+            {
+                "id": "t2",
+                "document": "Decision: For Indonesian essays: inspect, understand tone, propose changes.",
+                "score": 1.0,
+                "metadata": {},
+            },
         ]
-        ranked_t2 = rank_search_results("For Indonesian essays continue working means analyze not write do not modify file unless explicit", t2_cand)
+        ranked_t2 = rank_search_results(
+            "For Indonesian essays continue working means analyze not write do not modify file unless explicit",
+            t2_cand,
+        )
         assert ranked_t2[0]["id"] == "t2"
 
         t3_cand = [
-            {"id": "other", "document": "Failure: some other document", "score": 1.0, "metadata": {}},
-            {"id": "t3", "document": "Handoff: x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround", "score": 1.0, "metadata": {}},
+            {
+                "id": "other",
+                "document": "Failure: some other document",
+                "score": 1.0,
+                "metadata": {},
+            },
+            {
+                "id": "t3",
+                "document": "Handoff: x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround",
+                "score": 1.0,
+                "metadata": {},
+            },
         ]
-        ranked_t3 = rank_search_results("x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround", t3_cand)
+        ranked_t3 = rank_search_results(
+            "x-becoming-television GET_NOTEBOOK timeout pass source_ids explicitly chat.ask workaround",
+            t3_cand,
+        )
         assert ranked_t3[0]["id"] == "t3"
 
 
 def test_tech_id_boundary_matching():
     from oem_knowledge.memory_ranking import has_tech_id_boundary_match
+
     assert has_tech_id_boundary_match("this is api", "api") is True
     assert has_tech_id_boundary_match("capitalization", "api") is False
     assert has_tech_id_boundary_match("cli is nice", "cli") is True
@@ -898,6 +1096,7 @@ def test_tech_id_boundary_matching():
 class TestIdentifierMatchSubstringRegression:
     def test_identifier_match_ignores_substring_false_positives(self):
         from oem_knowledge.memory_ranking import rank_search_results
+
         candidates = [
             {
                 "id": "mem1",
@@ -912,22 +1111,34 @@ class TestIdentifierMatchSubstringRegression:
 
 
 def test_temporal_boost_constant_exists():
-    from oem_knowledge.memory_ranking import BOOST_TEMPORAL_MATCH, BOOST_EXACT_DECISION_PHRASE
+    from oem_knowledge.memory_ranking import (
+        BOOST_TEMPORAL_MATCH,
+        BOOST_EXACT_DECISION_PHRASE,
+    )
+
     assert BOOST_TEMPORAL_MATCH > 0
     assert BOOST_EXACT_DECISION_PHRASE > 0
 
 
 def test_memory_type_stored_in_metadata():
     from oem_knowledge.memory_ranking import classify_memory_type
-    doc = "## Decision\nWe chose SQLite for local caching because it's embedded and fast."
+
+    doc = (
+        "## Decision\nWe chose SQLite for local caching because it's embedded and fast."
+    )
     assert classify_memory_type(document=doc) == "decision"
     doc2 = "Command `npm install` executed with exit code 0"
-    assert classify_memory_type(document=doc2) in ("command_log", "search_log", "observation")
+    assert classify_memory_type(document=doc2) in (
+        "command_log",
+        "search_log",
+        "observation",
+    )
 
 
 class TestExplicitIndexTimeMemoryType:
     def test_metadata_memory_type_is_authoritative(self):
         from oem_knowledge.memory_ranking import rank_search_result
+
         candidate = {
             "id": "evt-1",
             "document": "Adopted spawn-isolated indexing with 10s budget",
@@ -940,6 +1151,7 @@ class TestExplicitIndexTimeMemoryType:
 
     def test_unknown_metadata_type_falls_back_to_classification(self):
         from oem_knowledge.memory_ranking import rank_search_result
+
         candidate = {
             "id": "evt-2",
             "document": "Decision: use SQLite for event storage",
@@ -948,4 +1160,3 @@ class TestExplicitIndexTimeMemoryType:
         }
         result = rank_search_result("SQLite", candidate)
         assert result["memory_type"] == "decision"
-

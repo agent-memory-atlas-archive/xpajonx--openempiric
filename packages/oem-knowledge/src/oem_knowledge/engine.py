@@ -2,16 +2,23 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import re
 import sys
 import threading
 import time
-import warnings
-from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
-def build_embedding_runtime_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+from typing import Callable
+
+from oem_knowledge.fs import FileLock, LockTimeoutError, SecureFileSystem
+from oem_knowledge.project_layout import ProjectLayout
+from oem_knowledge.services.embedding_worker import _worker_main
+
+
+def build_embedding_runtime_env(
+    base_env: dict[str, str] | None = None,
+) -> dict[str, str]:
     """Builds a runtime environment mapping for embeddings and model execution,
     setting defaults for CUDA_VISIBLE_DEVICES and TOKENIZERS_PARALLELISM if not already set,
     without mutating the global os.environ.
@@ -29,14 +36,10 @@ def apply_oem_process_env_defaults() -> None:
     os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
-from oem_knowledge.fs import FileLock, SecureFileSystem
-from oem_knowledge.project_layout import ProjectLayout
-from oem_knowledge.services.embedding_worker import _worker_main
-from contextlib import contextmanager
-from typing import Callable
 
 logger = logging.getLogger(__name__)
 DEFAULT_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
+
 
 class PhaseTimer:
     def __init__(self):
@@ -62,6 +65,7 @@ class PhaseTimer:
             self.timings[name] = time.perf_counter() - start
             self.current_phase = None
 
+
 OEM_DIR = ".oem"
 DEFAULT_DIRS = [
     "wiki",
@@ -72,40 +76,41 @@ DEFAULT_DIRS = [
     "skill_candidates",
 ]
 
+
 def migrate_harness_to_oem(project_dir: Path):
     old_dir = project_dir / ".harness"
     new_dir = project_dir / ".oem"
     if old_dir.is_dir() and not new_dir.exists():
         old_dir.rename(new_dir)
-        
+
         old_wiki = new_dir / "directives" / "wiki_concepts"
         new_wiki = new_dir / "wiki"
         if old_wiki.is_dir():
             new_wiki.parent.mkdir(parents=True, exist_ok=True)
             old_wiki.rename(new_wiki)
-            
+
         old_sess = new_dir / "directives" / "sessions"
         new_sess = new_dir / "sessions"
         if old_sess.is_dir():
             new_sess.parent.mkdir(parents=True, exist_ok=True)
             old_sess.rename(new_sess)
-            
+
         old_reg = new_dir / "state" / "concept_registry.json"
         new_reg = new_dir / "concept_registry.json"
         if old_reg.exists():
             old_reg.rename(new_reg)
-            
+
         old_events = new_dir / "state" / "events.jsonl"
         new_events = new_dir / "events.jsonl"
         if old_events.exists():
             old_events.rename(new_events)
-            
+
         old_inbox = new_dir / "directives" / "wiki_inbox.md"
         new_inbox = new_dir / "wiki" / "inbox.md"
         if old_inbox.exists():
             new_inbox.parent.mkdir(parents=True, exist_ok=True)
             old_inbox.rename(new_inbox)
-            
+
         old_idx = new_dir / "directives" / "index.md"
         new_idx = new_dir / "wiki" / "index.md"
         if old_idx.exists():
@@ -142,19 +147,34 @@ def find_harness_root(path: str | Path) -> Path | None:
     for parent in [p] + list(p.parents):
         if (parent / ".oem").is_dir() or (parent / ".harness").is_dir():
             return parent
-        if (parent / ".git").exists() or (parent / "pyproject.toml").exists() or (parent / ".opencode").exists():
+        if (
+            (parent / ".git").exists()
+            or (parent / "pyproject.toml").exists()
+            or (parent / ".opencode").exists()
+        ):
             break
     return None
 
 
-
-
 class KnowledgeEngine:
-    def __init__(self, project_path: str | Path | None = None):
+    _UNRESOLVED_USER_IDENTITY = object()
+
+    def __init__(
+        self,
+        project_path: str | Path | None = None,
+        *,
+        user_identity=None,
+        agent_id=None,
+    ):
         self._model = None
         self._model_lock = threading.RLock()
         self._local_load_failed = False
         self.project_path = Path(project_path).resolve() if project_path else None
+        self._request_user_identity = user_identity
+        self._resolved_user_identity = self._UNRESOLVED_USER_IDENTITY
+        from oem_knowledge.services.state import resolve_agent_identity
+
+        self.agent_id = agent_id or resolve_agent_identity()
         self._db_dir: Path | None = None
 
         # Instantiate services dynamically with self-injection
@@ -219,7 +239,7 @@ class KnowledgeEngine:
         Returns dict with status and archive path.
         """
         import tarfile
-        import tempfile
+        import io
         from pathlib import Path
 
         output = Path(output_path).resolve()
@@ -238,16 +258,29 @@ class KnowledgeEngine:
 
                 # Write a manifest
                 import json as _json
+
                 manifest = {
                     "schema_version": 1,
-                    "project_id": harness.parent.name,
-                    "exported_at": __import__("time").strftime("%Y-%m-%dT%H:%M:%SZ", __import__("time").gmtime()),
+                    "project_id": self._resolve_harness(project).parent.resolve().name,
+                    "exported_at": __import__("time").strftime(
+                        "%Y-%m-%dT%H:%M:%SZ", __import__("time").gmtime()
+                    ),
                     "includes_user_events": bool(user_path and user_path.exists()),
                 }
-                manifest_path = tempfile.mktemp(suffix=".json")
-                Path(manifest_path).write_text(_json.dumps(manifest, indent=2))
-                tar.add(manifest_path, arcname="manifest.json")
-                Path(manifest_path).unlink(missing_ok=True)
+                if user_path:
+                    from oem_knowledge.services.state import user_identity_key
+
+                    manifest["user_identity_hash"] = user_identity_key(
+                        self.resolve_user_identity()
+                    )
+                if not user_path:
+                    manifest["warning"] = (
+                        "User events omitted: no user identity resolved"
+                    )
+                manifest_bytes = _json.dumps(manifest, indent=2).encode("utf-8")
+                manifest_info = tarfile.TarInfo("manifest.json")
+                manifest_info.size = len(manifest_bytes)
+                tar.addfile(manifest_info, io.BytesIO(manifest_bytes))
 
             return {
                 "status": "success",
@@ -268,91 +301,185 @@ class KnowledgeEngine:
         Merges with existing events via event_id dedup and alias-merge
         for concept conflicts. Returns dict with status and conflict report.
         """
+        import json as _json
+        import shutil
         import tarfile
         import tempfile
-        import json as _json
+        import uuid
         from pathlib import Path
-        import shutil
+
+        from oem_knowledge.fs import FileLock
+        from oem_knowledge.runtime.commit_pipeline import (
+            CommitPipeline,
+            prefix_checksum,
+        )
 
         input_p = Path(input_path).resolve()
         if not input_p.exists():
-            return {"status": "error", "operation": "import_memory", "message": f"Archive not found: {input_path}"}
+            return {
+                "status": "error",
+                "operation": "import_memory",
+                "message": f"Archive not found: {input_path}",
+            }
 
-        harness = self._resolve_harness(project)
         conflicts = []
         imported_events = 0
         skipped_events = 0
+        extract_dir = None
 
         try:
             extract_dir = Path(tempfile.mkdtemp())
-
             with tarfile.open(str(input_p), "r:gz") as tar:
                 tar.extractall(path=str(extract_dir), filter="data")
 
-            # Import user events
             user_archive = extract_dir / "user_events.jsonl"
-            if user_archive.exists():
-                existing_user_ids = set()
-                user_path = self.user_store.get_events_path()
-                if user_path and user_path.exists():
-                    with open(user_path) as f:
-                        for line in f:
-                            if line.strip():
-                                try:
-                                    ev = _json.loads(line)
-                                    existing_user_ids.add(ev.get("event_id", ""))
-                                except _json.JSONDecodeError:
-                                    pass
-
-                with open(user_archive) as f:
-                    for line in f:
+            events_archive = extract_dir / ".oem" / "events.jsonl"
+            project_records = []
+            if events_archive.exists():
+                with open(events_archive, encoding="utf-8") as source:
+                    for line in source:
                         if not line.strip():
                             continue
                         try:
-                            ev = _json.loads(line)
-                            eid = ev.get("event_id", "")
-                            if eid and eid in existing_user_ids:
-                                skipped_events += 1
-                            else:
-                                self.user_store.append_event(ev)
-                                imported_events += 1
+                            project_records.append(_json.loads(line))
                         except _json.JSONDecodeError:
                             skipped_events += 1
 
-            # Import project events (.oem directory)
-            oem_archive = extract_dir / ".oem"
-            if oem_archive.exists():
-                events_archive = oem_archive / "events.jsonl"
-                if events_archive.exists():
-                    existing_project_ids = set()
-                    events_path = harness / "events.jsonl"
-                    if events_path.exists():
-                        with open(events_path) as f:
-                            for line in f:
-                                if line.strip():
-                                    try:
-                                        ev = _json.loads(line)
-                                        existing_project_ids.add(ev.get("event_id", ""))
-                                    except _json.JSONDecodeError:
-                                        pass
+            user_records = []
+            identity = None
+            owner = None
+            user_path = None
+            if user_archive.exists():
+                explicit_env_identity = os.environ.get("OEM_USER_ID")
+                explicit_request_identity = self._request_user_identity
+                if not (
+                    isinstance(explicit_env_identity, str)
+                    and explicit_env_identity.strip()
+                ) and not (
+                    isinstance(explicit_request_identity, str)
+                    and explicit_request_identity.strip()
+                ):
+                    from oem_knowledge.storage.user_store import IdentityRequiredError
 
-                    with open(events_archive) as f:
-                        for line in f:
-                            if not line.strip():
-                                continue
-                            try:
-                                ev = _json.loads(line)
-                                eid = ev.get("event_id", "")
-                                if eid and eid in existing_project_ids:
-                                    skipped_events += 1
-                                else:
-                                    self.event_store.append_event(ev, str(harness.parent))
-                                    imported_events += 1
-                            except _json.JSONDecodeError:
-                                skipped_events += 1
+                    raise IdentityRequiredError(
+                        "User identity is required to append user events"
+                    )
 
-            # Cleanup
-            shutil.rmtree(extract_dir, ignore_errors=True)
+                identity = self.resolve_user_identity()
+                from oem_knowledge.services.state import user_identity_key
+                from oem_knowledge.storage.user_store import IdentityRequiredError
+
+                if not isinstance(identity, str) or not identity.strip():
+                    raise IdentityRequiredError(
+                        "User identity is required to append user events"
+                    )
+                owner = user_identity_key(identity)
+                user_path = self.user_store.get_events_path(identity=identity)
+                if user_path is None or owner is None:
+                    raise IdentityRequiredError(
+                        "User identity is required to append user events"
+                    )
+
+                with open(user_archive, encoding="utf-8") as source:
+                    for line in source:
+                        if not line.strip():
+                            continue
+                        try:
+                            event = _json.loads(line)
+                            user_records.append(
+                                self.user_store._normalize_event(event, owner)
+                            )
+                        except _json.JSONDecodeError:
+                            skipped_events += 1
+
+            harness = self._resolve_harness(project)
+            target_project = str(harness.parent)
+            events_path = harness / "events.jsonl"
+            commit_pipeline = CommitPipeline(harness)
+
+            with FileLock(harness / "commit.lock", timeout=60.0):
+                commit_pipeline.recover_from_crash(
+                    events_path,
+                    user_path if user_archive.exists() else None,
+                    _locked=True,
+                )
+                if commit_pipeline.intent_log.intent_path.exists():
+                    raise RuntimeError(
+                        "Unresolved commit intent remains after recovery"
+                    )
+
+                if user_archive.exists():
+                    payloads = {}
+
+                    def prepare_project():
+                        payload = self.state._preview_append_bytes(
+                            project_records, target_project, lock=False
+                        )
+                        payloads["project"] = payload
+                        return payload
+
+                    def prepare_user():
+                        payload = self.user_store.preview_events(
+                            user_records, identity=identity, lock=False
+                        )
+                        payloads["user"] = payload
+                        return payload
+
+                    commit_pipeline.append_mixed_events(
+                        project_path=events_path,
+                        user_path=user_path,
+                        session_id=f"import-{uuid.uuid4().hex[:12]}",
+                        prepare_project=prepare_project,
+                        append_project=(
+                            lambda: (
+                                self.state.append_events(
+                                    project_records, target_project, lock=False
+                                )
+                                if project_records
+                                else None
+                            )
+                        ),
+                        prepare_user=prepare_user,
+                        append_user=lambda: [
+                            self.user_store.append_event(
+                                event, identity=identity, lock=False
+                            )
+                            for event in user_records
+                        ],
+                        commit_lock_held=True,
+                    )
+                    imported_events = sum(
+                        len(payload.splitlines()) for payload in payloads.values()
+                    )
+                    skipped_events += (
+                        len(project_records) + len(user_records) - imported_events
+                    )
+                    commit_pipeline.complete_pipeline()
+                elif events_archive.exists():
+                    with FileLock(events_path.with_suffix(".lock")):
+                        offset = (
+                            events_path.stat().st_size if events_path.exists() else 0
+                        )
+                        payload = self.state._preview_append_bytes(
+                            project_records, target_project, lock=False
+                        )
+                        commit_pipeline.intent_log.write_intent(
+                            "append_events",
+                            session_id=f"import-{uuid.uuid4().hex[:12]}",
+                            project=target_project,
+                            byte_offset=offset,
+                            expected_bytes=len(payload),
+                            prefix_checksum=(
+                                prefix_checksum(events_path, offset) if offset else None
+                            ),
+                        )
+                        if project_records:
+                            self.state.append_events(
+                                project_records, target_project, lock=False
+                            )
+                        imported_events = len(payload.splitlines())
+                        skipped_events += len(project_records) - imported_events
+                        commit_pipeline.complete_pipeline()
 
             return {
                 "status": "success",
@@ -368,12 +495,27 @@ class KnowledgeEngine:
                 "operation": "import_memory",
                 "message": str(e),
             }
+        finally:
+            if extract_dir is not None:
+                shutil.rmtree(extract_dir, ignore_errors=True)
 
     def close(self) -> None:
         for service in (getattr(self, "search", None), getattr(self, "source", None)):
             close = getattr(service, "close", None)
             if callable(close):
                 close()
+
+    def resolve_user_identity(self):
+        if self._resolved_user_identity is self._UNRESOLVED_USER_IDENTITY:
+            from oem_knowledge.services.state import resolve_user_identity
+
+            self._resolved_user_identity = resolve_user_identity(
+                request_identity=self._request_user_identity
+            )
+        return self._resolved_user_identity
+
+    def project_id(self, project=None) -> str:
+        return str(self._resolve_harness(project).parent.resolve())
 
     def __enter__(self) -> "KnowledgeEngine":
         return self
@@ -439,9 +581,18 @@ class KnowledgeEngine:
             if isinstance(value, str) and value.strip():
                 return value.strip()
         except Exception as exc:
-            logger.warning("Invalid embedding model configuration %s: %s; using default %s", path, exc, DEFAULT_EMBEDDING_MODEL)
+            logger.warning(
+                "Invalid embedding model configuration %s: %s; using default %s",
+                path,
+                exc,
+                DEFAULT_EMBEDDING_MODEL,
+            )
             return DEFAULT_EMBEDDING_MODEL
-        logger.warning("Invalid embedding model configuration %s; using default %s", path, DEFAULT_EMBEDDING_MODEL)
+        logger.warning(
+            "Invalid embedding model configuration %s; using default %s",
+            path,
+            DEFAULT_EMBEDDING_MODEL,
+        )
         return DEFAULT_EMBEDDING_MODEL
 
     def _load_local_model(self):
@@ -459,9 +610,15 @@ class KnowledgeEngine:
             model_name = self.resolve_embedding_model()
             cache_path = str(Path.home() / ".cache" / "fastembed")
             try:
-                self._model = TextEmbedding(model_name=model_name, cache_dir=cache_path, local_files_only=True)
+                self._model = TextEmbedding(
+                    model_name=model_name, cache_dir=cache_path, local_files_only=True
+                )
             except Exception as e:
-                logging.warning("[OEM] Embedding model '%s' not available in local cache (%s). Run `oem warmup` to download it.", model_name, e)
+                logging.warning(
+                    "[OEM] Embedding model '%s' not available in local cache (%s). Run `oem warmup` to download it.",
+                    model_name,
+                    e,
+                )
                 self._local_load_failed = True
                 return None
             self._local_load_failed = False
@@ -479,7 +636,9 @@ class KnowledgeEngine:
             model_name = self.resolve_embedding_model()
             cache_path = str(Path.home() / ".cache" / "fastembed")
             try:
-                self._model = TextEmbedding(model_name=model_name, cache_dir=cache_path, local_files_only=False)
+                self._model = TextEmbedding(
+                    model_name=model_name, cache_dir=cache_path, local_files_only=False
+                )
             except Exception as e:
                 logging.warning("[OEM] Embedding model download failed: %s", e)
                 self._model = None
@@ -510,9 +669,6 @@ class KnowledgeEngine:
 
     def _wiki_paths(self, project: str | None = None) -> dict:
         return self.layout(project).wiki_paths()
-
-
-
 
     # --- Orchestrator Level Methods kept on engine ---
 
@@ -557,27 +713,27 @@ class KnowledgeEngine:
                 ),
             ),
             (
-            "config/reflection.yml",
-            (
-                "reflection:\n"
-                "  mode: auto\n\n"
-                "  structured:\n"
-                "    enabled: true\n\n"
-                "  marker:\n"
-                "    enabled: true\n\n"
-                "  dense:\n"
-                "    enabled: false\n"
-                "    on_unavailable: skip\n"
-                "    max_retry_count: 0\n"
-                "    queue_pending: false\n\n"
-                "  auto_dream:\n"
-                "    enabled: false\n"
-                "    half_life_days: 30\n"
-                "    consolidate_threshold: 0.9\n"
-                "    promote_threshold:\n"
-                "      evidence_count: 5\n"
-                "      session_count: 3\n"
-            ),
+                "config/reflection.yml",
+                (
+                    "reflection:\n"
+                    "  mode: auto\n\n"
+                    "  structured:\n"
+                    "    enabled: true\n\n"
+                    "  marker:\n"
+                    "    enabled: true\n\n"
+                    "  dense:\n"
+                    "    enabled: false\n"
+                    "    on_unavailable: skip\n"
+                    "    max_retry_count: 0\n"
+                    "    queue_pending: false\n\n"
+                    "  auto_dream:\n"
+                    "    enabled: false\n"
+                    "    half_life_days: 30\n"
+                    "    consolidate_threshold: 0.9\n"
+                    "    promote_threshold:\n"
+                    "      evidence_count: 5\n"
+                    "      session_count: 3\n"
+                ),
             ),
         ]:
             fp = harness / fname
@@ -589,6 +745,7 @@ class KnowledgeEngine:
         # Write manifest.json
         try:
             from oem_knowledge.runtime.manifest import ensure_manifest
+
             ensure_manifest(project_dir)
             created_files.append("manifest.json")
         except Exception:
@@ -602,7 +759,7 @@ class KnowledgeEngine:
                     "#!/bin/bash\n"
                     "# generated_by: openempiric\n"
                     "# source_type: oem_generated\n\n"
-                    "echo \"Initializing OpenEmpiric workspace...\"\n"
+                    'echo "Initializing OpenEmpiric workspace..."\n'
                     "oem init\n"
                     "oem setup opencode\n"
                     "oem doctor\n"
@@ -636,9 +793,14 @@ class KnowledgeEngine:
         with self._model_lock:
             model_name = self.resolve_embedding_model()
             if self._model is not None:
-                print("[OEM] Embedding model ready (cached globally, one-time per machine).", file=sys.stderr)
+                print(
+                    "[OEM] Embedding model ready (cached globally, one-time per machine).",
+                    file=sys.stderr,
+                )
                 return {"status": "success", "model": model_name}
-            print(f"[OEM] Warming up embedding model '{model_name}'...", file=sys.stderr)
+            print(
+                f"[OEM] Warming up embedding model '{model_name}'...", file=sys.stderr
+            )
             try:
                 from fastembed import TextEmbedding  # noqa: F401
             except ImportError:
@@ -646,10 +808,17 @@ class KnowledgeEngine:
             try:
                 model = self._download_model()
             except Exception as e:
-                raise RuntimeError("Embedding model download failed. Check network access and retry `oem warmup`.") from e
+                raise RuntimeError(
+                    "Embedding model download failed. Check network access and retry `oem warmup`."
+                ) from e
             if model is None:
-                raise RuntimeError("Embedding model download failed. Check network access and retry `oem warmup`.")
-            print("[OEM] Embedding model ready (cached globally, one-time per machine).", file=sys.stderr)
+                raise RuntimeError(
+                    "Embedding model download failed. Check network access and retry `oem warmup`."
+                )
+            print(
+                "[OEM] Embedding model ready (cached globally, one-time per machine).",
+                file=sys.stderr,
+            )
             return {"status": "success", "model": model_name}
 
     def warmup_if_needed(self) -> dict:
@@ -673,7 +842,6 @@ class KnowledgeEngine:
             if not any(p.exists() for p in known_paths):
                 return {"status": "skipped", "reason": "local_cache_missing"}
             return {"status": "skipped", "reason": "local_cache_invalid"}
-
 
     def restore_session_state(self, project: str | None = None) -> dict:
         h = self._resolve_harness(project)
@@ -702,31 +870,37 @@ class KnowledgeEngine:
                 full_content += text + "\n"
                 if attr == "handoff":
                     # Parse "Historical Context"
-                    hist_match = re.search(r"## Historical Context\s*\n\s*([^#]+)", text)
+                    hist_match = re.search(
+                        r"## Historical Context\s*\n\s*([^#]+)", text
+                    )
                     if hist_match:
                         lines_of_hist = hist_match.group(1).strip().split("\n")
                         if lines_of_hist:
                             first_line = lines_of_hist[0].strip().lstrip("-").strip()
                             if first_line:
                                 active_goals.append(first_line)
-                    
+
                     # Parse "Previous Decisions"
                     dec_match = re.search(r"## Previous Decisions\s*\n\s*([^#]+)", text)
                     if dec_match:
                         for line in dec_match.group(1).splitlines():
                             s = line.strip()
                             if s.startswith("-"):
-                                clean = re.sub(r"^-\s*(?:\[[ xX/]\])?\s*", "", s).strip()
+                                clean = re.sub(
+                                    r"^-\s*(?:\[[ xX/]\])?\s*", "", s
+                                ).strip()
                                 if clean and clean not in discoveries:
                                     discoveries.append(clean)
-                    
+
                     # Parse "Open Questions"
                     q_match = re.search(r"## Open Questions\s*\n\s*([^#]+)", text)
                     if q_match:
                         for line in q_match.group(1).splitlines():
                             s = line.strip()
                             if s.startswith("-"):
-                                clean = re.sub(r"^-\s*(?:\[[ xX/]\])?\s*", "", s).strip()
+                                clean = re.sub(
+                                    r"^-\s*(?:\[[ xX/]\])?\s*", "", s
+                                ).strip()
                                 if clean and clean not in active_goals:
                                     active_goals.append(clean)
 
@@ -759,30 +933,39 @@ class KnowledgeEngine:
         rec_files = []
         if keywords:
             try:
-                results = self.search.search(keywords, k=4)
+                results = self.search.search(
+                    keywords,
+                    k=4,
+                    record_references=False,
+                    auto_index=False,
+                    record_metrics=False,
+                )
                 rec_files = [r["metadata"]["rel_path"] for r in results]
             except Exception:
                 pass
 
         global_concepts = []
 
-        from oem_knowledge.runtime.working_set import get_resume_status, load_working_set
-        
+        from oem_knowledge.runtime.working_set import (
+            get_resume_status,
+            load_working_set,
+        )
+
         status_info = get_resume_status(project or self.project_path)
         ws_active_concepts = []
         resume_source = status_info["resume_source"]
-        
+
         active_work_item = None
         active_topic = None
         active_task = None
-        
+
         if resume_source == "working_set":
             ws = load_working_set(project or self.project_path)
             if ws:
                 active_work_item = ws.active_work_item
                 active_topic = ws.active_topic
                 active_task = ws.active_task
-                
+
                 # Restore goal and open questions to active_goals
                 if ws.goal:
                     if ws.goal not in active_goals:
@@ -791,13 +974,13 @@ class KnowledgeEngine:
                     for q in ws.open_questions:
                         if q not in active_goals:
                             active_goals.append(q)
-                
+
                 # Restore blockers
                 if ws.blocked_by:
                     for b in ws.blocked_by:
                         if b not in blockers:
                             blockers.append(b)
-                
+
                 # Prepend active_files to recommended_files (filter duplicates)
                 if ws.active_files:
                     seen = set(rec_files)
@@ -805,12 +988,13 @@ class KnowledgeEngine:
                         if f not in seen:
                             rec_files.insert(0, f)
                             seen.add(f)
-                            
+
                 # Restore active_concepts
                 if ws.active_concepts:
                     ws_active_concepts = list(ws.active_concepts)
         else:
             from oem_knowledge.runtime.active_work import resolve_active_work_identity
+
             try:
                 ident = resolve_active_work_identity(h)
                 active_work_item = ident.active_work_item
@@ -818,7 +1002,7 @@ class KnowledgeEngine:
                 active_task = ident.active_task
             except Exception:
                 pass
-                
+
         res = {
             "status": "success",
             "active_goals": active_goals[:5],
@@ -835,46 +1019,102 @@ class KnowledgeEngine:
         }
         if ws_active_concepts:
             res["active_concepts"] = ws_active_concepts
-            
+
         return res
-
-
-
 
     def session_start(self, project: str | None = None) -> dict:
         from oem_knowledge.runtime.session import SessionState
+        from oem_knowledge.runtime.commit_pipeline import CommitPipeline
         import uuid
-        
+
         harness = self._resolve_harness(project)
         layout = self.layout(project)
         active_session_file = harness / "state" / "active_session.json"
-        
-        session_id = None
-        session_state = SessionState.load(active_session_file)
-        if session_state:
-            session_id = session_state.session_id
-        else:
-            session_id = uuid.uuid4().hex[:12]
-            session_state = SessionState.create(
-                session_id=session_id,
-                agent="mcp-agent",
-                project=project or ".",
-                transcript_path=str((harness / "state" / f"chat_{session_id}.md").resolve()),
-                context_path=str((harness / "state" / "oem_runtime_context.json").resolve()),
-                temp_instructions=str((harness / "state" / "oem_temp_instructions.md").resolve()),
-            )
-            session_state.save(active_session_file)
+        commit_pipeline = CommitPipeline(harness)
 
+        session_id = None
         warnings = []
         recovery = {"recovered": False, "action": "no_intent", "warning": None}
         try:
-            from oem_knowledge.runtime.commit_pipeline import CommitPipeline
-            commit_pipeline = CommitPipeline(harness)
-            if commit_pipeline.intent_log.has_uncompleted_intent():
-                recovery = commit_pipeline.recover_from_crash(self._events_path(project))
-                warnings.append(f"Session commit recovery: {recovery.get('action')}")
+            with FileLock(commit_pipeline.oem_dir / "commit.lock", timeout=60.0):
+                active_session_exists = active_session_file.exists()
+                session_state = SessionState.load(active_session_file)
+                if active_session_exists and session_state is None:
+                    raise RuntimeError(
+                        "Malformed or unreadable active session state: "
+                        f"{active_session_file}"
+                    )
+                if session_state:
+                    session_id = session_state.session_id
+                else:
+                    session_id = uuid.uuid4().hex[:12]
+                    session_state = SessionState.create(
+                        session_id=session_id,
+                        agent="mcp-agent",
+                        project=project or ".",
+                        transcript_path=str(
+                            (harness / "state" / f"chat_{session_id}.md").resolve()
+                        ),
+                        context_path=str(
+                            (harness / "state" / "oem_runtime_context.json").resolve()
+                        ),
+                        temp_instructions=str(
+                            (harness / "state" / "oem_temp_instructions.md").resolve()
+                        ),
+                    )
+                    session_state.save(active_session_file)
+
+                intent_exists = commit_pipeline.intent_log.intent_path.exists()
+                intent = commit_pipeline.intent_log.read_intent()
+                if intent_exists and intent is None:
+                    raise RuntimeError(
+                        "Malformed or unreadable commit intent: "
+                        f"{commit_pipeline.intent_log.intent_path}"
+                    )
+                if intent is not None and intent.get("phase") != "complete":
+                    recovery = commit_pipeline.recover_from_crash(
+                        self._events_path(project),
+                        None,
+                        _locked=True,
+                    )
+                    warnings.append(
+                        f"Session commit recovery: {recovery.get('action')}"
+                    )
+                    recovery_action = recovery.get("action")
+                    if (
+                        recovery_action == "recovery_error"
+                        or (
+                            isinstance(recovery_action, str)
+                            and recovery_action.startswith("quarantined_")
+                        )
+                        or commit_pipeline.intent_log.intent_path.exists()
+                    ):
+                        recovery_warning = recovery.get("warning")
+                        warning_detail = (
+                            f" Warning: {recovery_warning}." if recovery_warning else ""
+                        )
+                        raise RuntimeError(
+                            "Session commit recovery did not clear the pending "
+                            f"intent.{warning_detail}"
+                        )
+        except LockTimeoutError as e:
+            return {
+                "status": "error",
+                "operation": "knowledge_session_start",
+                "session_id": None,
+                "project": str(self.project_path or project or ""),
+                "message": f"Could not acquire commit lock for session start: {e}",
+                "warnings": [f"Commit lock acquisition failed: {e}"],
+            }
         except Exception as e:
-            warnings.append(f"Commit recovery check failed: {e}")
+            return {
+                "status": "error",
+                "operation": "knowledge_session_start",
+                "session_id": session_id,
+                "project": str(self.project_path or project or ""),
+                "message": str(e),
+                "warnings": warnings,
+            }
         try:
             from oem_knowledge.instructions import (
                 discover_instruction_sources,
@@ -882,8 +1122,9 @@ class KnowledgeEngine:
                 get_stale_sources,
                 index_source_file,
                 get_active_directives,
-                render_current_directives
+                render_current_directives,
             )
+
             project_root = layout.root.parent
             sources = discover_instruction_sources(project_root, layout)
             conn = get_db_connection(layout.instruction_ledger_path)
@@ -891,11 +1132,22 @@ class KnowledgeEngine:
             for ds in sources:
                 if ds["path"] in stale_paths:
                     try:
-                        content = (project_root / ds["path"]).read_text(encoding="utf-8")
-                        index_source_file(conn, ds["path"], content, ds["hash"], ds["mtime"], ds["size_bytes"])
+                        content = (project_root / ds["path"]).read_text(
+                            encoding="utf-8"
+                        )
+                        index_source_file(
+                            conn,
+                            ds["path"],
+                            content,
+                            ds["hash"],
+                            ds["mtime"],
+                            ds["size_bytes"],
+                        )
                     except Exception as e:
-                        warnings.append(f"Failed to index instruction file {ds['path']}: {e}")
-            
+                        warnings.append(
+                            f"Failed to index instruction file {ds['path']}: {e}"
+                        )
+
             # Generate current directives MD
             active_dirs = get_active_directives(conn)
             md_content = render_current_directives(active_dirs, layout)
@@ -912,11 +1164,21 @@ class KnowledgeEngine:
             "project": str(self.project_path or project or ""),
             "message": "OEM session started.",
             "warnings": warnings,
-            **({"recovered": recovery.get("recovered"), "recovery_action": recovery.get("action"), "recovery_warning": recovery.get("warning")} if recovery.get("action") != "no_intent" else {}),
-            "suggestion": "Use knowledge_read when you need orientation, then knowledge_search for specific memory."
+            **(
+                {
+                    "recovered": recovery.get("recovered"),
+                    "recovery_action": recovery.get("action"),
+                    "recovery_warning": recovery.get("warning"),
+                }
+                if recovery.get("action") != "no_intent"
+                else {}
+            ),
+            "suggestion": "Use knowledge_read when you need orientation, then knowledge_search for specific memory.",
         }
 
-    def index_isolated(self, project_dir: str | None = None, budget_s: float = 10.0) -> dict:
+    def index_isolated(
+        self, project_dir: str | None = None, budget_s: float = 10.0
+    ) -> dict:
         """Run semantic indexing in a spawn-isolated subprocess with a hard wall-clock bound.
 
         The embedding phase is a single non-interruptible call, so the subprocess
@@ -928,7 +1190,9 @@ class KnowledgeEngine:
         ctx = multiprocessing.get_context("spawn")
         queue = ctx.Queue()
         target_dir = str(project_dir or self.project_path or "")
-        proc = ctx.Process(target=_worker_main, args=(target_dir, float(budget_s), queue))
+        proc = ctx.Process(
+            target=_worker_main, args=(target_dir, float(budget_s), queue)
+        )
         proc.start()
         proc.join(float(budget_s))
         if proc.is_alive():
@@ -937,9 +1201,18 @@ class KnowledgeEngine:
             return {
                 "status": "partial",
                 "error": "Indexing budget exceeded",
-                "scanned": 0, "new": 0, "updated": 0, "unchanged": 0, "failed": 0,
-                "new_chunks": 0, "updated_chunks": 0, "unchanged_chunks": 0,
-                "failed_chunks": 0, "failed_files": 0, "deletes": 0, "timings": {},
+                "scanned": 0,
+                "new": 0,
+                "updated": 0,
+                "unchanged": 0,
+                "failed": 0,
+                "new_chunks": 0,
+                "updated_chunks": 0,
+                "unchanged_chunks": 0,
+                "failed_chunks": 0,
+                "failed_files": 0,
+                "deletes": 0,
+                "timings": {},
             }
         try:
             result = queue.get(timeout=5.0)
@@ -953,7 +1226,16 @@ class KnowledgeEngine:
     def _build_session_phase_timings(timer: PhaseTimer) -> dict[str, float]:
         return {
             key: timer.timings.get(key, 0.0)
-            for key in ("load_state", "reflection", "append_events", "materialization", "search_index", "write_report", "cleanup", "total")
+            for key in (
+                "load_state",
+                "reflection",
+                "append_events",
+                "materialization",
+                "search_index",
+                "write_report",
+                "cleanup",
+                "total",
+            )
         }
 
     # The single per-project intent log requires one owner for the complete
@@ -967,17 +1249,25 @@ class KnowledgeEngine:
         session_started_at: float | None = None,
         update_index: bool = True,
         index_budget_seconds: float | None = 10.0,
-        progress_callback = None,
+        progress_callback=None,
         events: list[dict] | None = None,
         extraction_mode: str = "auto",
         timeout_seconds: float | None = None,
+        _commit_lock_held: bool = False,
     ) -> dict:
         from oem_knowledge.fs import FileLock, LockTimeoutError
         from oem_knowledge.runtime.result import error
 
         commit_lock_path = self._resolve_harness(project) / "commit.lock"
         try:
-            with FileLock(commit_lock_path, timeout=60.0):
+            from contextlib import nullcontext
+
+            lock_context = (
+                nullcontext()
+                if _commit_lock_held
+                else FileLock(commit_lock_path, timeout=60.0)
+            )
+            with lock_context:
                 return self._session_end_unlocked(
                     project=project,
                     conversation_text=conversation_text,
@@ -1016,20 +1306,20 @@ class KnowledgeEngine:
         session_started_at: float | None = None,
         update_index: bool = True,
         index_budget_seconds: float | None = 10.0,
-        progress_callback = None,
+        progress_callback=None,
         events: list[dict] | None = None,
         extraction_mode: str = "auto",
         timeout_seconds: float | None = None,
     ) -> dict:
         from oem_knowledge.fs import LockTimeoutError
         from oem_knowledge.runtime.supervisor import CommitProgressSupervisor
-        
+
         timer = PhaseTimer()
         start_time = time.perf_counter()
-        
+
         progress = CommitProgressSupervisor()
         progress.start()
-        
+
         warnings = []
         res = {"report_path": None, "knowledge_events": [], "explainability": {}}
         mat_log = []
@@ -1039,12 +1329,33 @@ class KnowledgeEngine:
         status = "success"
         message = ""
 
-        from oem_knowledge.runtime.commit_pipeline import CommitPipeline, prefix_checksum
+        from oem_knowledge.runtime.commit_pipeline import (
+            CommitPipeline,
+            prefix_checksum,
+        )
+
         commit_pipeline = CommitPipeline(self._resolve_harness(project))
 
         try:
             progress.update_step("transcript", "running")
             with timer.phase("load_state", progress_callback):
+                # session_end normally runs while commit.lock is held (and recovery
+                # passes _commit_lock_held=True), so read the marker directly rather
+                # than going through session_start or another lock-taking seam.
+                if not session_id:
+                    from oem_knowledge.runtime.session import SessionState
+
+                    active_session = SessionState.load(
+                        self._resolve_harness(project)
+                        / "state"
+                        / "active_session.json"
+                    )
+                    if active_session is not None and isinstance(
+                        active_session.session_id, str
+                    ) and active_session.session_id.strip():
+                        session_id = active_session.session_id
+                        if session_started_at is None:
+                            session_started_at = active_session.started_at
                 if not session_id:
                     session_id = f"session_{time.strftime('%Y%m%d_%H%M%S')}"
             progress.update_step("transcript", "success")
@@ -1059,7 +1370,12 @@ class KnowledgeEngine:
                     or type(reflect_method).__name__ in ("Mock", "MagicMock")
                     or getattr(reflect_method, "__name__", None) != "reflect_session"
                     or not hasattr(reflect_method, "__func__")
-                    or reflect_method.__func__ is not getattr(self.reflection.__class__, "_original_reflect_session_func", None)
+                    or reflect_method.__func__
+                    is not getattr(
+                        self.reflection.__class__,
+                        "_original_reflect_session_func",
+                        None,
+                    )
                 )
                 if is_mocked:
                     res = reflect_method(
@@ -1095,101 +1411,153 @@ class KnowledgeEngine:
                         get_db_connection,
                         get_active_directives,
                         match_directives,
-                        render_directive_receipt
+                        render_directive_receipt,
                     )
+
                     layout = self.layout(project)
                     conn = get_db_connection(layout.instruction_ledger_path)
-                    
+
                     # Query session matched directives
-                    cursor = conn.execute("SELECT * FROM session_directive_matches WHERE session_id = ?", (session_id,))
+                    cursor = conn.execute(
+                        "SELECT * FROM session_directive_matches WHERE session_id = ?",
+                        (session_id,),
+                    )
                     matches = [dict(row) for row in cursor.fetchall()]
-                    
+
                     # Convert DB matches or match directly if empty
                     if not matches:
                         active_dirs = get_active_directives(conn)
-                        direct_matches = match_directives(conversation_text, active_dirs)
+                        direct_matches = match_directives(
+                            conversation_text, active_dirs
+                        )
                         for dm in direct_matches:
-                            matched_directives_for_summary.append({
-                                "id": dm["id"],
-                                "title": dm["title"],
-                                "rule": dm["rule"],
-                                "source_path": dm["source_path"],
-                                "line_start": dm["line_start"],
-                                "line_end": dm["line_end"],
-                                "score": dm["score"],
-                                "reason": dm["reason"],
-                                "priority": dm.get("priority", "normal")
-                            })
+                            matched_directives_for_summary.append(
+                                {
+                                    "id": dm["id"],
+                                    "title": dm["title"],
+                                    "rule": dm["rule"],
+                                    "source_path": dm["source_path"],
+                                    "line_start": dm["line_start"],
+                                    "line_end": dm["line_end"],
+                                    "score": dm["score"],
+                                    "reason": dm["reason"],
+                                    "priority": dm.get("priority", "normal"),
+                                }
+                            )
                     else:
                         for m in matches:
-                            cursor_d = conn.execute("SELECT * FROM directives WHERE id = ?", (m["directive_id"],))
+                            cursor_d = conn.execute(
+                                "SELECT * FROM directives WHERE id = ?",
+                                (m["directive_id"],),
+                            )
                             d_row = cursor_d.fetchone()
                             if d_row:
                                 d = dict(d_row)
-                                matched_directives_for_summary.append({
-                                    "id": d["id"],
-                                    "title": d["title"],
-                                    "rule": d["rule"],
-                                    "source_path": d["source_path"],
-                                    "line_start": d["line_start"],
-                                    "line_end": d["line_end"],
-                                    "score": m["match_score"],
-                                    "reason": m["reason"],
-                                    "priority": d.get("priority", "normal")
-                                })
-                    
+                                matched_directives_for_summary.append(
+                                    {
+                                        "id": d["id"],
+                                        "title": d["title"],
+                                        "rule": d["rule"],
+                                        "source_path": d["source_path"],
+                                        "line_start": d["line_start"],
+                                        "line_end": d["line_end"],
+                                        "score": m["match_score"],
+                                        "reason": m["reason"],
+                                        "priority": d.get("priority", "normal"),
+                                    }
+                                )
+
                     # Assess directive applications
                     applications = []
                     from datetime import datetime
+
                     now_str = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
                     for md in matched_directives_for_summary:
                         d_id = md["id"]
                         # Default positive application status
                         status_app = "applied"
-                        evidence_app = "adhered to directive constraints in this session"
-                        
+                        evidence_app = (
+                            "adhered to directive constraints in this session"
+                        )
+
                         # Check for negation keyword rules in text
-                        cursor_d = conn.execute("SELECT forbidden_actions_json FROM directives WHERE id = ?", (d_id,))
+                        cursor_d = conn.execute(
+                            "SELECT forbidden_actions_json FROM directives WHERE id = ?",
+                            (d_id,),
+                        )
                         row_fa = cursor_d.fetchone()
-                        forbidden = json.loads(row_fa["forbidden_actions_json"]) if row_fa else []
-                        
+                        forbidden = (
+                            json.loads(row_fa["forbidden_actions_json"])
+                            if row_fa
+                            else []
+                        )
+
                         conv_lower = conversation_text.lower()
                         for fa in forbidden:
                             if fa in conv_lower:
-                                evidence_app = f"discussed or referenced action related to {fa}"
+                                evidence_app = (
+                                    f"discussed or referenced action related to {fa}"
+                                )
                                 break
-                        
-                        conn.execute("""
+
+                        conn.execute(
+                            """
                             INSERT OR REPLACE INTO session_directive_applications (
                                 session_id, directive_id, status, evidence, created_at
                             ) VALUES (?, ?, ?, ?, ?)
-                        """, (session_id, d_id, status_app, evidence_app, now_str))
-                        
-                        applications.append({
-                            "directive_id": d_id,
-                            "status": status_app,
-                            "evidence": evidence_app
-                        })
-                        
+                        """,
+                            (session_id, d_id, status_app, evidence_app, now_str),
+                        )
+
+                        applications.append(
+                            {
+                                "directive_id": d_id,
+                                "status": status_app,
+                                "evidence": evidence_app,
+                            }
+                        )
+
                     # Propose workflow candidate if drift detected
                     conv_lower = conversation_text.lower()
-                    if "wsl" in conv_lower and ("bridge" in conv_lower or "split" in conv_lower or "oem" in conv_lower):
-                        from oem_knowledge.instructions import create_instruction_update_candidate
+                    if "wsl" in conv_lower and (
+                        "bridge" in conv_lower
+                        or "split" in conv_lower
+                        or "oem" in conv_lower
+                    ):
+                        from oem_knowledge.instructions import (
+                            create_instruction_update_candidate,
+                        )
+
                         proposed_patch = "When configuring OpenCode Desktop with WSL OEM, always ensure the MCP bridge points to the WSL-native project root and never initializes a second `.oem` folder on the Windows side."
                         reason_desc = "This session revealed a recurring workflow rule for Windows/WSL OpenCode setup."
-                        cand_res = create_instruction_update_candidate(layout, session_id, "AGENTS.md", proposed_patch, reason_desc)
-                        
-                        conn.execute("""
+                        cand_res = create_instruction_update_candidate(
+                            layout, session_id, "AGENTS.md", proposed_patch, reason_desc
+                        )
+
+                        conn.execute(
+                            """
                             INSERT OR REPLACE INTO instruction_update_candidates (
                                 id, session_id, target_path, proposed_patch, reason, status, created_at
                             ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """, (cand_res["id"], session_id, "AGENTS.md", proposed_patch, reason_desc, "proposed", now_str))
-                        
-                        drift_proposals.append({
-                            "id": cand_res["id"],
-                            "reason": "Windows/WSL bridge must prevent split `.oem` memory"
-                        })
-                        
+                        """,
+                            (
+                                cand_res["id"],
+                                session_id,
+                                "AGENTS.md",
+                                proposed_patch,
+                                reason_desc,
+                                "proposed",
+                                now_str,
+                            ),
+                        )
+
+                        drift_proposals.append(
+                            {
+                                "id": cand_res["id"],
+                                "reason": "Windows/WSL bridge must prevent split `.oem` memory",
+                            }
+                        )
+
                     # Render directive receipt
                     run_id = session_id
                     runs_dir = layout.root / "runs" / run_id
@@ -1198,24 +1566,32 @@ class KnowledgeEngine:
                         receipt_path = runs_dir / "directive_receipt.md"
                     else:
                         receipt_path = layout.root / ".runtime" / "directive_receipt.md"
-                        
-                    receipt_content = render_directive_receipt(session_id, matched_directives_for_summary, applications, drift_proposals)
+
+                    receipt_content = render_directive_receipt(
+                        session_id,
+                        matched_directives_for_summary,
+                        applications,
+                        drift_proposals,
+                    )
                     receipt_path.parent.mkdir(parents=True, exist_ok=True)
                     receipt_path.write_text(receipt_content, encoding="utf-8")
                     conn.close()
                 except Exception as e:
-                    logger.warning("Failed to record directive receipt/drift in session_end: %s", e)
+                    logger.warning(
+                        "Failed to record directive receipt/drift in session_end: %s", e
+                    )
 
                 try:
                     candidates = self.skills.list_skill_candidates(project)
                     high_conf = [
-                        c for c in candidates 
-                        if c.status in ("proposed", "deferred") 
+                        c
+                        for c in candidates
+                        if c.status in ("proposed", "deferred")
                         and (c.confidence == "high" or len(c.evidence) >= 3)
                     ]
                     if high_conf:
                         cand = high_conf[0]
-                        
+
                         events_data = []
                         for evid in cand.source_event_ids:
                             try:
@@ -1224,24 +1600,24 @@ class KnowledgeEngine:
                                     events_data.append(ev["evidence"])
                             except Exception:
                                 pass
-                        
+
                         if not events_data:
                             events_data = cand.evidence
-                        
+
                         ev_lines = []
                         for ev_val in events_data:
                             val = str(ev_val).strip()
                             if not val.lower().startswith("used successfully"):
                                 val = f"Used successfully in {val}"
                             ev_lines.append(f"- {val}")
-                        
+
                         unique_ev_lines = []
                         for line in ev_lines:
                             if line not in unique_ev_lines:
                                 unique_ev_lines.append(line)
-                        
+
                         ev_lines_str = "\n".join(unique_ev_lines[:3])
-                        
+
                         notification = (
                             "OEM noticed a repeated successful workflow pattern.\n\n"
                             f"Candidate skill:\n"
@@ -1253,18 +1629,26 @@ class KnowledgeEngine:
                             f"Approve with: oem skills approve {cand.slug}"
                         )
                 except Exception as e:
-                    logger.warning("Failed to generate skill candidate notification: %s", e)
+                    logger.warning(
+                        "Failed to generate skill candidate notification: %s", e
+                    )
 
                 # Add Directive Receipt summary to notification if present
                 if matched_directives_for_summary:
                     directive_summary_lines = ["", "Directive Receipt Summary:"]
                     for md in matched_directives_for_summary:
-                        directive_summary_lines.append(f"✓ {md['title']} (Source: {md['source_path']})")
+                        directive_summary_lines.append(
+                            f"✓ {md['title']} (Source: {md['source_path']})"
+                        )
                     if drift_proposals:
-                        directive_summary_lines.append("\nWorkflow Drift / Instruction Proposals:")
+                        directive_summary_lines.append(
+                            "\nWorkflow Drift / Instruction Proposals:"
+                        )
                         for dp in drift_proposals:
-                            directive_summary_lines.append(f"- Proposed candidate {dp['id']} for {dp['reason']}")
-                    
+                            directive_summary_lines.append(
+                                f"- Proposed candidate {dp['id']} for {dp['reason']}"
+                            )
+
                     summary_str = "\n".join(directive_summary_lines)
                     if notification:
                         notification += "\n\n" + summary_str
@@ -1273,17 +1657,20 @@ class KnowledgeEngine:
 
                 status_val = res.get("status")
                 failed_step_val = res.get("failed_step")
-                is_non_fatal = (status_val in ("warn", "empty") or (
-                    status_val == "partial" and failed_step_val == "llm_extraction"
-                )) and res.get("events_written", 0) == 0
+                is_non_fatal = (
+                    status_val in ("warn", "empty")
+                    or (status_val == "partial" and failed_step_val == "llm_extraction")
+                ) and res.get("events_written", 0) == 0
 
                 if is_non_fatal:
                     # Close the session safely
                     try:
                         self.state.record_outcome(
-                            "success_with_warnings" if status_val == "warn" else ("partial" if status_val == "partial" else "success"),
+                            "success_with_warnings"
+                            if status_val == "warn"
+                            else ("partial" if status_val == "partial" else "success"),
                             session_id=session_id,
-                            project=project
+                            project=project,
                         )
                     except Exception as e:
                         logger.warning("Outcome recording failed: %s", e)
@@ -1296,45 +1683,50 @@ class KnowledgeEngine:
                             "reflection",
                             "warn",
                             name="Dense LLM Reflection Skipped",
-                            detail="No local/remote LLM provider configured"
+                            detail="No local/remote LLM provider configured",
                         )
                     elif status_val == "empty":
                         progress.update_step(
                             "reflection",
                             "warn",
                             name="Reflection Skipped/Empty",
-                            detail="No markers or structured events"
+                            detail="No markers or structured events",
                         )
-                    elif status_val == "partial" and failed_step_val == "llm_extraction":
+                    elif (
+                        status_val == "partial" and failed_step_val == "llm_extraction"
+                    ):
                         progress.update_step(
                             "reflection",
                             "warn",
                             name="Reflection Degraded",
-                            detail="LLM extraction timed out"
+                            detail="LLM extraction timed out",
                         )
 
                     progress.update_step(
                         "materialization",
                         "skipped",
                         name="Materialization Skipped",
-                        detail="No reflection events produced"
+                        detail="No reflection events produced",
                     )
                     progress.update_step(
                         "index",
                         "skipped",
                         name="Search Index Skipped",
-                        detail="No memory changes to index"
+                        detail="No memory changes to index",
                     )
                     progress.update_step("session_close", "success")
 
                     timer.timings["total"] = time.perf_counter() - start_time
                     p_timings = self._build_session_phase_timings(timer)
                     from oem_knowledge.runtime.result import make_result
+
                     return make_result(
                         status=status_val,
                         operation="session_end",
                         project=str(self.project_path or project or ""),
-                        message=res.get("message", "Reflection did not complete successfully."),
+                        message=res.get(
+                            "message", "Reflection did not complete successfully."
+                        ),
                         suggestion=res.get("suggestion"),
                         failed_step=failed_step_val,
                         warnings=res.get("warnings", []),
@@ -1353,7 +1745,7 @@ class KnowledgeEngine:
                             "index_stats": {},
                             "explainability": res.get("explainability", {}),
                             "notification": notification,
-                        }
+                        },
                     )
 
                 if res.get("status") == "error":
@@ -1361,6 +1753,7 @@ class KnowledgeEngine:
                     timer.timings["total"] = time.perf_counter() - start_time
                     p_timings = self._build_session_phase_timings(timer)
                     from oem_knowledge.runtime.result import error
+
                     return error(
                         operation="session_end",
                         message=res.get("message", "Reflection failed"),
@@ -1375,7 +1768,7 @@ class KnowledgeEngine:
                             "index_stats": {},
                             "explainability": res.get("explainability", {}),
                             "phase_timings": p_timings,
-                        }
+                        },
                     )
             progress.update_step("reflection", "success")
             if status_val in ("warn", "partial"):
@@ -1392,37 +1785,89 @@ class KnowledgeEngine:
                     _prefix = prefix_checksum(events_path, _offset) if _offset else None
                 except Exception:
                     _prefix = None
-                try:
-                    from oem_knowledge.models import KnowledgeEvent
+                from oem_knowledge.models import KnowledgeEvent
+
+                project_events = [
+                    e for e in canonical_events if e.get("scope", "project") != "user"
+                ]
+                user_events = [
+                    e for e in canonical_events if e.get("scope", "project") == "user"
+                ]
+                if user_events:
+                    identity = self.resolve_user_identity()
+                    user_path = self.user_store.get_events_path(identity=identity)
+                    if user_path is None:
+                        from oem_knowledge.storage.user_store import (
+                            IdentityRequiredError,
+                        )
+
+                        raise IdentityRequiredError(
+                            "User identity is required to append user events"
+                        )
+                    commit_pipeline.append_mixed_events(
+                        project_path=events_path,
+                        user_path=user_path,
+                        session_id=session_id,
+                        prepare_project=lambda: self.state._preview_append_bytes(
+                            project_events, project, lock=False
+                        ),
+                        append_project=lambda: (
+                            self.state.append_events(
+                                project_events, project, lock=False
+                            )
+                            if project_events
+                            else None
+                        ),
+                        prepare_user=lambda: self.user_store.preview_events(
+                            user_events, identity=identity, lock=False
+                        ),
+                        append_user=lambda: [
+                            self.user_store.append_event(
+                                e, identity=identity, lock=False
+                            )
+                            for e in user_events
+                        ],
+                        commit_lock_held=True,
+                    )
+                    commit_pipeline.complete_phase("append_events", {})
+                    append_events_time = time.perf_counter() - t_append_start
+                else:
                     _expected = 0
-                    for _ev in canonical_events:
-                        _model = _ev if isinstance(_ev, KnowledgeEvent) else KnowledgeEvent(**_ev)
+                    for _ev in project_events:
+                        _model = (
+                            _ev
+                            if isinstance(_ev, KnowledgeEvent)
+                            else KnowledgeEvent(**_ev)
+                        )
                         _expected += len(_model.model_dump_json()) + 1
-                except Exception:
-                    _expected = None
-                commit_pipeline.intent_log.write_intent(
-                    "append_events",
-                    session_id=session_id,
-                    project=str(self.project_path or project or ""),
-                    byte_offset=_offset,
-                    expected_bytes=_expected,
-                    prefix_checksum=_prefix,
-                )
-                self.state.append_events(canonical_events, project)
-                try:
-                    _actual_delta = self._events_path(project).stat().st_size - _offset
                     commit_pipeline.intent_log.write_intent(
                         "append_events",
                         session_id=session_id,
                         project=str(self.project_path or project or ""),
                         byte_offset=_offset,
-                        expected_bytes=_actual_delta,
+                        expected_bytes=_expected,
                         prefix_checksum=_prefix,
                     )
-                except Exception:
-                    pass
-                commit_pipeline.complete_phase("append_events", {})
-                append_events_time = time.perf_counter() - t_append_start
+                    self.state.append_events(project_events, project)
+                    for _ev in canonical_events:
+                        if _ev.get("scope", "project") == "user":
+                            self.user_store.append_event(_ev)
+                    try:
+                        _actual_delta = (
+                            self._events_path(project).stat().st_size - _offset
+                        )
+                        commit_pipeline.intent_log.write_intent(
+                            "append_events",
+                            session_id=session_id,
+                            project=str(self.project_path or project or ""),
+                            byte_offset=_offset,
+                            expected_bytes=_actual_delta,
+                            prefix_checksum=_prefix,
+                        )
+                    except Exception:
+                        pass
+                    commit_pipeline.complete_phase("append_events", {})
+                    append_events_time = time.perf_counter() - t_append_start
             timer.timings["append_events"] = append_events_time
 
             # Write session report file
@@ -1452,10 +1897,17 @@ project: {project or "default"}
 ```
 """
                 try:
-                    sfs.write_text(report_file, report_content, force_allow_truncation=True)
+                    sfs.write_text(
+                        report_file, report_content, force_allow_truncation=True
+                    )
                 except OSError as e:
-                    logger.error("Failed to write session learning report to %s: %s", report_file, e)
+                    logger.error(
+                        "Failed to write session learning report to %s: %s",
+                        report_file,
+                        e,
+                    )
                     from oem_knowledge.runtime.result import error
+
                     return error(
                         operation="session_end",
                         message=f"Failed to write session learning report: {e}",
@@ -1467,23 +1919,41 @@ project: {project or "default"}
             # Emit reflection metrics
             try:
                 from oem_knowledge.tools.metrics import update_metrics_file
+
                 p = Path(project or ".").resolve()
                 root = find_harness_root(p) or p
-                metrics_file = (root / OEM_DIR / "state" / "metrics.json")
-                
-                structured_events_found = res.get("explainability", {}).get("structured_events_found", 0)
-                fallback_extraction_used = res.get("explainability", {}).get("fallback_extraction_used", False)
-                file_observations_count = res.get("explainability", {}).get("file_observations_count", 0)
-                
-                update_metrics_file(metrics_file, {
-                    "structured_events": structured_events_found,
-                    "fallback_extractions": 1 if fallback_extraction_used else 0,
-                    "file_observations": file_observations_count,
-                    "empty_reflections": 1 if structured_events_found == 0 and not fallback_extraction_used and file_observations_count == 0 else 0,
-                    "noise_events_filtered": res.get("explainability", {}).get("noise_events_filtered", 0),
-                    "telemetry_events_skipped": res.get("explainability", {}).get("telemetry_events_skipped", 0),
-                    "reflections": 1,
-                })
+                metrics_file = root / OEM_DIR / "state" / "metrics.json"
+
+                structured_events_found = res.get("explainability", {}).get(
+                    "structured_events_found", 0
+                )
+                fallback_extraction_used = res.get("explainability", {}).get(
+                    "fallback_extraction_used", False
+                )
+                file_observations_count = res.get("explainability", {}).get(
+                    "file_observations_count", 0
+                )
+
+                update_metrics_file(
+                    metrics_file,
+                    {
+                        "structured_events": structured_events_found,
+                        "fallback_extractions": 1 if fallback_extraction_used else 0,
+                        "file_observations": file_observations_count,
+                        "empty_reflections": 1
+                        if structured_events_found == 0
+                        and not fallback_extraction_used
+                        and file_observations_count == 0
+                        else 0,
+                        "noise_events_filtered": res.get("explainability", {}).get(
+                            "noise_events_filtered", 0
+                        ),
+                        "telemetry_events_skipped": res.get("explainability", {}).get(
+                            "telemetry_events_skipped", 0
+                        ),
+                        "reflections": 1,
+                    },
+                )
             except Exception as e:
                 logger.warning("Failed to emit reflection metrics: %s", e)
 
@@ -1494,7 +1964,7 @@ project: {project or "default"}
                     "materialization",
                     "skipped",
                     name="Materialization Skipped",
-                    detail="No reflection events produced"
+                    detail="No reflection events produced",
                 )
                 mat_log = []
                 links_updated = 0
@@ -1504,7 +1974,9 @@ project: {project or "default"}
                     mat_res = self.materialization.materialize_concepts(project)
                     if mat_res.get("status") == "error":
                         try:
-                            self.state.record_outcome("partial", session_id=session_id, project=project)
+                            self.state.record_outcome(
+                                "partial", session_id=session_id, project=project
+                            )
                         except Exception:
                             pass
 
@@ -1516,8 +1988,9 @@ project: {project or "default"}
 
                         timer.timings["total"] = time.perf_counter() - start_time
                         p_timings = self._build_session_phase_timings(timer)
-                        
+
                         from oem_knowledge.runtime.result import make_result
+
                         res_dict = make_result(
                             status="partial",
                             operation="session_end",
@@ -1535,26 +2008,30 @@ project: {project or "default"}
                                 "index_stats": {},
                                 "explainability": res.get("explainability", {}),
                                 "phase_timings": p_timings,
+                            },
+                        )
+                        res_dict.update(
+                            {
+                                "status": "partial",
+                                "events_written": events_written,
+                                "materialization": {
+                                    "status": "failed",
+                                    "reason": mat_res.get(
+                                        "message", "concept_id_collision"
+                                    ),
+                                },
+                                "index": {"status": "skipped"},
+                                "session_closed": True,
                             }
                         )
-                        res_dict.update({
-                            "status": "partial",
-                            "events_written": events_written,
-                            "materialization": {
-                                "status": "failed",
-                                "reason": mat_res.get("message", "concept_id_collision")
-                            },
-                            "index": {
-                                "status": "skipped"
-                            },
-                            "session_closed": True
-                        })
                         return res_dict
                     mat_log = mat_res.get("materialized", [])
                     warnings.extend(mat_res.get("warnings", []))
                 progress.update_step("materialization", "success")
 
-                links_updated = self.materialization.update_graph(project).get("links_updated", 0)
+                links_updated = self.materialization.update_graph(project).get(
+                    "links_updated", 0
+                )
 
             idx_res = {
                 "status": "success",
@@ -1570,24 +2047,28 @@ project: {project or "default"}
                 "failed_files": [],
             }
             index_failed_reason = None
-            
+
             if events_written == 0:
                 progress.update_step(
                     "index",
                     "skipped",
                     name="Search Index Skipped",
-                    detail="No memory changes to index"
+                    detail="No memory changes to index",
                 )
             else:
                 progress.update_step("index", "running")
                 if not update_index:
                     progress.update_step("index", "success")
-                    warnings.append("Search indexing skipped (update_index disabled); run `oem index --project ...` to build the derived search index.")
+                    warnings.append(
+                        "Search indexing skipped (update_index disabled); run `oem index --project ...` to build the derived search index."
+                    )
                 elif index_budget_seconds == 0:
                     index_failed_reason = "Indexing budget skipped"
                     failed_step = "indexing"
                     status = "partial"
-                    warnings.append("Search indexing skipped after budget; run `oem index --project ...` to rebuild derived search index.")
+                    warnings.append(
+                        "Search indexing skipped after budget; run `oem index --project ...` to rebuild derived search index."
+                    )
                     progress.update_step("index", "failed")
                 else:
                     with timer.phase("search_index", progress_callback):
@@ -1599,32 +2080,46 @@ project: {project or "default"}
 
                             if idx_res.get("status") == "error":
                                 progress.update_step("index", "failed")
-                                timer.timings["total"] = time.perf_counter() - start_time
+                                timer.timings["total"] = (
+                                    time.perf_counter() - start_time
+                                )
                                 p_timings = self._build_session_phase_timings(timer)
                                 from oem_knowledge.runtime.result import error
+
                                 return error(
                                     operation="session_end",
                                     message=idx_res.get("error", "Indexing failed"),
                                     failed_step="indexing",
                                     data={
                                         "report_path": str(report_file),
-                                        "knowledge_events": res.get("knowledge_events", []),
+                                        "knowledge_events": res.get(
+                                            "knowledge_events", []
+                                        ),
                                         "materialized_log": mat_log,
                                         "links_updated": links_updated,
                                         "index_stats": idx_res,
                                         "explainability": res.get("explainability", {}),
-                                        "warnings": warnings + [f"indexing failed: {idx_res.get('error')}"],
+                                        "warnings": warnings
+                                        + [f"indexing failed: {idx_res.get('error')}"],
                                         "phase_timings": p_timings,
-                                    }
+                                    },
                                 )
-                            elif idx_res.get("status") == "partial" and idx_res.get("error") == "Indexing budget exceeded":
+                            elif (
+                                idx_res.get("status") == "partial"
+                                and idx_res.get("error") == "Indexing budget exceeded"
+                            ):
                                 index_failed_reason = "Indexing budget exceeded"
                                 failed_step = "indexing"
                                 status = "partial"
-                                warnings.append("Search indexing skipped after timeout budget; run `oem index --project ...` to rebuild derived search index.")
+                                warnings.append(
+                                    "Search indexing skipped after timeout budget; run `oem index --project ...` to rebuild derived search index."
+                                )
                                 progress.update_step("index", "failed")
                             elif idx_res.get("status") == "partial":
-                                index_failed_reason = idx_res.get("error") or f"Some files failed to index: {', '.join(idx_res.get('failed_files', []))}"
+                                index_failed_reason = (
+                                    idx_res.get("error")
+                                    or f"Some files failed to index: {', '.join(idx_res.get('failed_files', []))}"
+                                )
                                 failed_step = "indexing"
                                 status = "partial"
                                 progress.update_step("index", "failed")
@@ -1637,8 +2132,15 @@ project: {project or "default"}
                             status = "partial"
                             idx_res = {
                                 "status": "error",
-                                "new": 0, "updated": 0, "scanned": 0, "unchanged": 0, "failed": 0,
-                                "new_chunks": 0, "updated_chunks": 0, "unchanged_chunks": 0, "failed_chunks": 0,
+                                "new": 0,
+                                "updated": 0,
+                                "scanned": 0,
+                                "unchanged": 0,
+                                "failed": 0,
+                                "new_chunks": 0,
+                                "updated_chunks": 0,
+                                "unchanged_chunks": 0,
+                                "failed_chunks": 0,
                                 "failed_files": [],
                                 "error": str(e),
                             }
@@ -1648,11 +2150,16 @@ project: {project or "default"}
             timer.timings["total"] = time.perf_counter() - start_time
             p_timings = self._build_session_phase_timings(timer)
             from oem_knowledge.runtime.result import error
+
             return error(
                 operation="session_end",
                 message=f"Lock acquisition timeout: {e}",
-                failed_step="reflection" if (timer.failed_phase or timer.current_phase) == "append_events" else (timer.failed_phase or timer.current_phase or "state"),
-                warnings=[f"Lock failure: Registry/state/runtime_events lock contention on file. {e}"],
+                failed_step="reflection"
+                if (timer.failed_phase or timer.current_phase) == "append_events"
+                else (timer.failed_phase or timer.current_phase or "state"),
+                warnings=[
+                    f"Lock failure: Registry/state/runtime_events lock contention on file. {e}"
+                ],
                 data={
                     "report_path": None,
                     "knowledge_events": [],
@@ -1661,26 +2168,34 @@ project: {project or "default"}
                     "index_stats": {},
                     "explainability": {},
                     "phase_timings": p_timings,
-                }
+                },
             )
 
         timer.timings["total"] = time.perf_counter() - start_time
         explainability = res.get("explainability", {})
         explainability["materialized"] = len(mat_log)
-        
+
         p_timings = self._build_session_phase_timings(timer)
 
         ret_status = status
         if index_failed_reason:
-            warnings.append(f"Session commit partial: reflection/materialization succeeded, indexing failed: {index_failed_reason}")
+            warnings.append(
+                f"Session commit partial: reflection/materialization succeeded, indexing failed: {index_failed_reason}"
+            )
             ret_status = "partial"
 
         from oem_knowledge.runtime.result import make_result
+
         standard_res = make_result(
             status=ret_status,
             operation="session_end",
             project=str(self.project_path or project or ""),
-            message=message or ("Session ended successfully." if ret_status == "success" else f"Session ended with status: {ret_status}"),
+            message=message
+            or (
+                "Session ended successfully."
+                if ret_status == "success"
+                else f"Session ended with status: {ret_status}"
+            ),
             warnings=warnings + res.get("warnings", []),
             failed_step=failed_step,
             report_path=str(report_file),
@@ -1699,22 +2214,24 @@ project: {project or "default"}
                 "explainability": explainability,
                 "phase_timings": p_timings,
                 "notification": notification,
-            }
+            },
         )
         # Flatten keys for legacy callers
-        standard_res.update({
-            "report_path": str(report_file),
-            "knowledge_events": res.get("knowledge_events", []),
-            "materialized_log": mat_log,
-            "links_updated": links_updated,
-            "index_stats": idx_res,
-            "explainability": explainability,
-            "phase_timings": p_timings,
-            "notification": notification,
-            "materialization_skipped": (events_written == 0),
-            "index_skipped": (events_written == 0),
-            "events_written": events_written,
-        })
+        standard_res.update(
+            {
+                "report_path": str(report_file),
+                "knowledge_events": res.get("knowledge_events", []),
+                "materialized_log": mat_log,
+                "links_updated": links_updated,
+                "index_stats": idx_res,
+                "explainability": explainability,
+                "phase_timings": p_timings,
+                "notification": notification,
+                "materialization_skipped": (events_written == 0),
+                "index_skipped": (events_written == 0),
+                "events_written": events_written,
+            }
+        )
         # Phase: Dream (post-session consolidation)
         if events_written > 0:
             try:
@@ -1726,8 +2243,14 @@ project: {project or "default"}
                 try:
                     _remaining = None
                     if index_budget_seconds is not None:
-                        _remaining = max(0.0, float(index_budget_seconds) - (time.perf_counter() - start_time))
-                    dream_result = self.dream(project=project, index_budget_seconds=_remaining)
+                        _remaining = max(
+                            0.0,
+                            float(index_budget_seconds)
+                            - (time.perf_counter() - start_time),
+                        )
+                    dream_result = self.dream(
+                        project=project, index_budget_seconds=_remaining
+                    )
                     standard_res["dream"] = dream_result
                 except Exception as e:
                     logger.warning("Dream phase failed (non-fatal): %s", e)
@@ -1739,10 +2262,12 @@ project: {project or "default"}
                 commit_pipeline.complete_pipeline()
             except Exception:
                 pass
-            self._close_active_session(project)
+            self._close_active_session(project, _expected_session_id=session_id or None)
         return standard_res
 
-    def _close_active_session(self, project) -> None:
+    def _close_active_session(
+        self, project, expected_session_id=None, *, _expected_session_id=None
+    ) -> None:
         """Remove the active session marker and temp files after a terminal
         session_end commit. Outcomes are recorded by the caller; hard-error
         and lock-timeout paths never reach this helper, preserving crash
@@ -1753,31 +2278,47 @@ project: {project or "default"}
         except Exception:
             return
         active_session_file = harness / "state" / "active_session.json"
+        expected_id = (
+            _expected_session_id
+            if _expected_session_id is not None
+            else expected_session_id
+        )
 
         try:
             from oem_knowledge.runtime import SessionState
+            from oem_knowledge.runtime.config import cleanup_transient_paths
+
             session_state = SessionState.load(active_session_file)
+            if expected_id is not None and (
+                session_state is None or session_state.session_id != expected_id
+            ):
+                return
             if session_state:
-                for path_str in (session_state.context_path, session_state.temp_instructions):
-                    if path_str:
-                        p = Path(path_str)
-                        if p.exists():
-                            try:
-                                p.unlink()
-                            except Exception:
-                                pass
+                cleanup_transient_paths(
+                    session_state.project or project,
+                    session_state.session_id,
+                    session_state.context_path,
+                    session_state.temp_instructions,
+                )
         except Exception:
             pass
 
         try:
-            self.session_files.unlink_active_session(project)
+            self.session_files.unlink_active_session(
+                project, lock=False, expected_session_id=expected_id
+            )
         except Exception as e:
             logger.warning("Failed to unlink active session file: %s", e)
 
     def session_commit(self, *args, **kwargs) -> dict:
         return self.session_end(*args, **kwargs)
 
-    def dream(self, project: str | None = None, force: bool = False, index_budget_seconds: float | None = None) -> dict:
+    def dream(
+        self,
+        project: str | None = None,
+        force: bool = False,
+        index_budget_seconds: float | None = None,
+    ) -> dict:
         """Run dream while serializing concept-registry read-modify-write state."""
         from oem_knowledge.fs import FileLock
 
@@ -1792,9 +2333,14 @@ project: {project or "default"}
                 index_budget_seconds=index_budget_seconds,
             )
 
-    def _dream_unlocked(self, project: str | None = None, force: bool = False, index_budget_seconds: float | None = None) -> dict:
+    def _dream_unlocked(
+        self,
+        project: str | None = None,
+        force: bool = False,
+        index_budget_seconds: float | None = None,
+    ) -> dict:
         """Run the memory maintainer dream cycle.
-        
+
         Four phases:
         1. Orientation — scan registry + events, establish baseline
         2. Signal Gather — identify decay/promotion/archive/merge candidates
@@ -1802,7 +2348,10 @@ project: {project or "default"}
         4. Pruning — log actions, re-index
         """
         from oem_knowledge.services.evolution import (
-            apply_decay, DreamLog, should_archive, should_promote,
+            apply_decay,
+            DreamLog,
+            should_archive,
+            should_promote,
         )
 
         harness = self._resolve_harness(project)
@@ -1821,7 +2370,11 @@ project: {project or "default"}
         # Phase 1: Orientation
         total_concepts = len(registry)
         if total_concepts < 2 and not force:
-            return {"status": "noop", "reason": "fewer than 2 concepts", "total_concepts": total_concepts}
+            return {
+                "status": "noop",
+                "reason": "fewer than 2 concepts",
+                "total_concepts": total_concepts,
+            }
 
         baseline = {
             "total_concepts": total_concepts,
@@ -1852,11 +2405,17 @@ project: {project or "default"}
         for cid, cdata in registry.items():
             if not isinstance(cdata, dict):
                 continue
-            should_prom, prom_reason = should_promote(cdata, evidence_threshold=evidence_threshold, session_threshold=session_threshold)
+            should_prom, prom_reason = should_promote(
+                cdata,
+                evidence_threshold=evidence_threshold,
+                session_threshold=session_threshold,
+            )
             if should_prom:
                 promotion_candidates.append({"concept_id": cid, "reason": prom_reason})
 
-            should_arch, arch_reason = should_archive(cdata, stale_sessions=30, current_session_count=len(events))
+            should_arch, arch_reason = should_archive(
+                cdata, stale_sessions=30, current_session_count=len(events)
+            )
             if should_arch:
                 archival_candidates.append({"concept_id": cid, "reason": arch_reason})
 
@@ -1885,7 +2444,14 @@ project: {project or "default"}
                 old_conf = registry[cid].get("confidence", 1)
                 registry[cid]["confidence"] = dr["new_confidence"]
                 decays_applied += 1
-                dream_log.record("decay", {"concept_id": cid, "old_confidence": old_conf, "new_confidence": dr["new_confidence"]})
+                dream_log.record(
+                    "decay",
+                    {
+                        "concept_id": cid,
+                        "old_confidence": old_conf,
+                        "new_confidence": dr["new_confidence"],
+                    },
+                )
 
         # Apply promotions
         for pc in promotion_candidates:
@@ -1897,7 +2463,14 @@ project: {project or "default"}
                 elif old_status == "emerging":
                     registry[cid]["status"] = "validated"
                 promotions_applied += 1
-                dream_log.record("promotion", {"concept_id": cid, "from_status": old_status, "to_status": registry[cid]["status"]})
+                dream_log.record(
+                    "promotion",
+                    {
+                        "concept_id": cid,
+                        "from_status": old_status,
+                        "to_status": registry[cid]["status"],
+                    },
+                )
 
         # Apply archivals
         for ac in archival_candidates:
@@ -1906,10 +2479,14 @@ project: {project or "default"}
                 old_status = registry[cid].get("status", "candidate")
                 registry[cid]["status"] = "needs_review"
                 archives_applied += 1
-                dream_log.record("archive", {"concept_id": cid, "from_status": old_status})
+                dream_log.record(
+                    "archive", {"concept_id": cid, "from_status": old_status}
+                )
 
         # Save non-merge changes before merge_concepts writes the registry.
-        registry_changed = decays_applied > 0 or promotions_applied > 0 or archives_applied > 0
+        registry_changed = (
+            decays_applied > 0 or promotions_applied > 0 or archives_applied > 0
+        )
         if registry_changed:
             self.state._save_registry(registry, project, lock=False)
 
@@ -1917,13 +2494,25 @@ project: {project or "default"}
         for mc in merge_candidates:
             primary_id = mc.get("primary_id")
             secondary_id = mc.get("secondary_id")
-            if primary_id and secondary_id and primary_id in registry and secondary_id in registry:
+            if (
+                primary_id
+                and secondary_id
+                and primary_id in registry
+                and secondary_id in registry
+            ):
                 try:
-                    self.state.merge_concepts(project, primary_id, secondary_id, lock=False)
+                    self.state.merge_concepts(
+                        project, primary_id, secondary_id, lock=False
+                    )
                     merges_applied += 1
-                    dream_log.record("merge", {"primary_id": primary_id, "secondary_id": secondary_id})
+                    dream_log.record(
+                        "merge",
+                        {"primary_id": primary_id, "secondary_id": secondary_id},
+                    )
                 except Exception as e:
-                    logger.warning("Merge failed for %s -> %s: %s", secondary_id, primary_id, e)
+                    logger.warning(
+                        "Merge failed for %s -> %s: %s", secondary_id, primary_id, e
+                    )
 
         if merges_applied > 0:
             registry = self.state._load_registry(project, lock=False)
@@ -1933,11 +2522,17 @@ project: {project or "default"}
         try:
             if index_budget_seconds is not None and index_budget_seconds <= 0:
                 index_res = {"status": "skipped", "reason": "index budget exhausted"}
-                logger.warning("Dream re-index skipped: budget exhausted (index_budget_seconds=%s)", index_budget_seconds)
+                logger.warning(
+                    "Dream re-index skipped: budget exhausted (index_budget_seconds=%s)",
+                    index_budget_seconds,
+                )
             else:
                 index_res = self.search.index_all(budget_seconds=index_budget_seconds)
                 if index_res.get("status") == "partial":
-                    logger.warning("Dream re-index partial: %s", index_res.get("error", "budget exceeded"))
+                    logger.warning(
+                        "Dream re-index partial: %s",
+                        index_res.get("error", "budget exceeded"),
+                    )
         except Exception as e:
             logger.warning("Index re-build during dream failed: %s", e)
             index_res = {"status": "error", "error": str(e)}
@@ -1946,8 +2541,14 @@ project: {project or "default"}
             "status": "success",
             "baseline": baseline,
             "decay": {"candidates": len(decay_candidates), "applied": decays_applied},
-            "promotion": {"candidates": len(promotion_candidates), "applied": promotions_applied},
-            "archive": {"candidates": len(archival_candidates), "applied": archives_applied},
+            "promotion": {
+                "candidates": len(promotion_candidates),
+                "applied": promotions_applied,
+            },
+            "archive": {
+                "candidates": len(archival_candidates),
+                "applied": archives_applied,
+            },
             "merge": {"candidates": len(merge_candidates), "applied": merges_applied},
             "index": index_res,
         }
@@ -1961,13 +2562,21 @@ project: {project or "default"}
         limit: int = 8,
         write_audit: bool = True,
     ) -> dict:
-        from oem_knowledge.preflight import make_preflight_budget, normalize_preflight_result, run_preflight
+        from oem_knowledge.preflight import (
+            make_preflight_budget,
+            normalize_preflight_result,
+            run_preflight,
+        )
         from oem_knowledge.project import ProjectResolutionError, resolve_active_project
 
-        resolved_project_arg = project or (str(self.project_path) if self.project_path else "")
+        resolved_project_arg = project or (
+            str(self.project_path) if self.project_path else ""
+        )
         try:
             resolved_project_arg = str(
-                resolve_active_project(project_arg=resolved_project_arg, session_id=session_id)
+                resolve_active_project(
+                    project_arg=resolved_project_arg, session_id=session_id
+                )
             )
         except ProjectResolutionError:
             pass
@@ -1979,83 +2588,118 @@ project: {project or "default"}
             session_id=session_id,
             write_audit=write_audit,
             budget=budget,
-            retriever=lambda q, k: self.search.search(q, k=k, record_references=False, auto_index=False),
+            retriever=lambda q, k: self.search.search(
+                q, k=k, record_references=False, auto_index=False, record_metrics=False
+            ),
         )
         concept_ids: list[str] = []
-        try:
-            surfaced_matches = list(result.matched_concepts[:clamped_limit]) + list(result.matched_memory[:clamped_limit])
-            for match in surfaced_matches:
-                candidates = []
-                if match.id:
-                    candidates.append({"id": match.id})
-                if match.source_path:
-                    candidates.append({"source_path": match.source_path})
-                if match.metadata:
-                    candidates.append({"metadata": match.metadata})
-                concept_ids.extend(self.state.concept_ids_from_retrieval_results(candidates))
-            self.state.record_concept_references(
-                concept_ids,
-                source="preflight",
-                project=resolved_project_arg,
-                session_id=session_id,
-            )
-        except Exception as ref_err:
-            logger.warning("Failed to record concept references for preflight results: %s", ref_err)
-
-        try:
-            from oem_knowledge.runtime.working_set import update_working_set, merge_working_set
-            from oem_knowledge.runtime.active_work import resolve_active_work_identity
-            from pathlib import Path
-            
-            # 1. Active Work updates
+        if write_audit:
             try:
-                ident = resolve_active_work_identity(Path(resolved_project_arg) / ".oem")
-                if ident and (ident.active_work_item or ident.active_topic or ident.active_task):
-                    update_working_set(
-                        project=resolved_project_arg,
-                        active_work_item=ident.active_work_item,
-                        active_topic=ident.active_topic,
-                        active_task=ident.active_task,
-                    )
-            except Exception as aw_err:
-                logger.warning("Failed to resolve active work identity for working set: %s", aw_err)
-                
-            # 2. Active Concepts updates
-            if concept_ids:
-                merge_working_set(
-                    project=resolved_project_arg,
-                    active_concepts=concept_ids,
+                surfaced_matches = list(result.matched_concepts[:clamped_limit]) + list(
+                    result.matched_memory[:clamped_limit]
                 )
-                
-            # 3. Active Files updates (from source suggestions in preflight)
-            if result.source_suggestions:
-                top_files = []
-                for match in result.source_suggestions:
+                for match in surfaced_matches:
+                    candidates = []
+                    if match.id:
+                        candidates.append({"id": match.id})
                     if match.source_path:
-                        stype = match.metadata.get("source_type", "unknown")
-                        if stype in {"adapter_code", "service_code", "client_code", "implementation_code"}:
-                            top_files.append(match.source_path)
-                if top_files:
+                        candidates.append({"source_path": match.source_path})
+                    if match.metadata:
+                        candidates.append({"metadata": match.metadata})
+                    concept_ids.extend(
+                        self.state.concept_ids_from_retrieval_results(candidates)
+                    )
+                self.state.record_concept_references(
+                    concept_ids,
+                    source="preflight",
+                    project=resolved_project_arg,
+                    session_id=session_id,
+                )
+            except Exception as ref_err:
+                logger.warning(
+                    "Failed to record concept references for preflight results: %s",
+                    ref_err,
+                )
+
+        if write_audit:
+            try:
+                from oem_knowledge.runtime.working_set import (
+                    update_working_set,
+                    merge_working_set,
+                )
+                from oem_knowledge.runtime.active_work import (
+                    resolve_active_work_identity,
+                )
+                from pathlib import Path
+
+                # 1. Active Work updates
+                try:
+                    ident = resolve_active_work_identity(
+                        Path(resolved_project_arg) / ".oem"
+                    )
+                    if ident and (
+                        ident.active_work_item
+                        or ident.active_topic
+                        or ident.active_task
+                    ):
+                        update_working_set(
+                            project=resolved_project_arg,
+                            active_work_item=ident.active_work_item,
+                            active_topic=ident.active_topic,
+                            active_task=ident.active_task,
+                        )
+                except Exception as aw_err:
+                    logger.warning(
+                        "Failed to resolve active work identity for working set: %s",
+                        aw_err,
+                    )
+
+                # 2. Active Concepts updates
+                if concept_ids:
                     merge_working_set(
                         project=resolved_project_arg,
-                        active_files=top_files,
+                        active_concepts=concept_ids,
                     )
-                    
-            # 4. Matched Memory IDs updates
-            if result.decision in {"required", "suggest"} and result.matched_memory:
-                memory_ids = [m.id for m in result.matched_memory if m.id]
-                if memory_ids:
-                    merge_working_set(
-                        project=resolved_project_arg,
-                        active_memory_ids=memory_ids,
+
+                # 3. Active Files updates (from source suggestions in preflight)
+                if result.source_suggestions:
+                    top_files = []
+                    for match in result.source_suggestions:
+                        if match.source_path:
+                            stype = match.metadata.get("source_type", "unknown")
+                            if stype in {
+                                "adapter_code",
+                                "service_code",
+                                "client_code",
+                                "implementation_code",
+                            }:
+                                top_files.append(match.source_path)
+                    if top_files:
+                        merge_working_set(
+                            project=resolved_project_arg,
+                            active_files=top_files,
+                        )
+
+                # 4. Matched Memory IDs updates
+                if result.decision in {"required", "suggest"} and result.matched_memory:
+                    memory_ids = [m.id for m in result.matched_memory if m.id]
+                    if memory_ids:
+                        merge_working_set(
+                            project=resolved_project_arg,
+                            active_memory_ids=memory_ids,
+                        )
+
+                # Create checkpoint if preflight decision is required
+                if result.decision == "required":
+                    from oem_knowledge.runtime.working_set import create_checkpoint
+
+                    create_checkpoint(
+                        reason="preflight_required", project=resolved_project_arg
                     )
-            
-            # Create checkpoint if preflight decision is required
-            if result.decision == "required":
-                from oem_knowledge.runtime.working_set import create_checkpoint
-                create_checkpoint(reason="preflight_required", project=resolved_project_arg)
-        except Exception as ws_update_err:
-            logger.warning("Failed to update working set in preflight: %s", ws_update_err)
+            except Exception as ws_update_err:
+                logger.warning(
+                    "Failed to update working set in preflight: %s", ws_update_err
+                )
 
         return normalize_preflight_result(
             result,
@@ -2064,14 +2708,18 @@ project: {project or "default"}
             extra_warnings=limit_warnings,
         )
 
-    def knowledge_read(self, project: str | None = None, scope: str = "project", limit: int = 10) -> dict:
+    def knowledge_read(
+        self, project: str | None = None, scope: str = "project", limit: int = 10
+    ) -> dict:
         from oem_knowledge.runtime.read import execute_knowledge_read
+
         return execute_knowledge_read(self, project, scope, limit)
 
     def _read_reflection_config(self, project: str | None = None) -> dict:
         """Read and parse config/reflection.yml, returning a dict."""
         try:
             import yaml
+
             harness = self._resolve_harness(project)
             config_path = harness / "config" / "reflection.yml"
             if not config_path.exists():
@@ -2098,11 +2746,13 @@ project: {project or "default"}
         lock: bool = True,
     ) -> list[dict]:
         from oem_knowledge.evolution import ConceptEvolutionEngine
+
         ev = ConceptEvolutionEngine(self)
         return ev.propose_merges(similarity_threshold, project, lock=lock)
 
     def detect_contradictions(self, project: str | None = None) -> list[dict]:
         from oem_knowledge.evolution import ContradictionDetector
+
         detector = ContradictionDetector(self)
         return detector.detect_contradictions(project)
 
@@ -2110,6 +2760,7 @@ project: {project or "default"}
         """Inspect if the embedding model is present in fastembed cache without instantiating it."""
         try:
             from fastembed import TextEmbedding
+
             if TextEmbedding.__name__ == "MockTextEmbedding":
                 return True
         except Exception:
@@ -2122,18 +2773,22 @@ project: {project or "default"}
             # Check both the custom cache dir we use and the default fastembed one
             cache_dirs = [
                 Path.home() / ".cache" / "fastembed",
-                Path(define_cache_dir(None))
+                Path(define_cache_dir(None)),
             ]
 
             for cache_dir in cache_dirs:
-                if self._validate_fastembed_cache_dir(cache_dir, self.resolve_embedding_model()):
+                if self._validate_fastembed_cache_dir(
+                    cache_dir, self.resolve_embedding_model()
+                ):
                     return True
 
             return False
         except Exception:
             return False
 
-    def _validate_fastembed_cache_dir(self, cache_dir: Path, model_name: str = DEFAULT_EMBEDDING_MODEL) -> bool:
+    def _validate_fastembed_cache_dir(
+        self, cache_dir: Path, model_name: str = DEFAULT_EMBEDDING_MODEL
+    ) -> bool:
         """Strictly validate a fastembed cache directory: broken or partial
         caches must be detected and rejected."""
         # HuggingFace layout
@@ -2147,7 +2802,9 @@ project: {project or "default"}
                 snapshot_id = refs_main.read_text().strip().splitlines()
             except OSError:
                 return False
-            snapshot_id = next((line.strip() for line in snapshot_id if line.strip()), "")
+            snapshot_id = next(
+                (line.strip() for line in snapshot_id if line.strip()), ""
+            )
             if not snapshot_id:
                 return False
             snap_dir = hf_dir / "snapshots" / snapshot_id
@@ -2162,7 +2819,9 @@ project: {project or "default"}
             except (OSError, ValueError):
                 return False
             if isinstance(meta, list):
-                if not meta or not all(isinstance(e, dict) and e.get("path") for e in meta):
+                if not meta or not all(
+                    isinstance(e, dict) and e.get("path") for e in meta
+                ):
                     return False
                 meta = {e.get("path"): e for e in meta}
             if not isinstance(meta, dict):
@@ -2200,12 +2859,19 @@ project: {project or "default"}
             if gcs_dir.is_dir():
                 onnx = gcs_dir / "model.onnx"
                 tokenizer = gcs_dir / "tokenizer.json"
-                if onnx.is_file() and tokenizer.is_file() and onnx.stat().st_size > 0 and tokenizer.stat().st_size > 0:
+                if (
+                    onnx.is_file()
+                    and tokenizer.is_file()
+                    and onnx.stat().st_size > 0
+                    and tokenizer.stat().st_size > 0
+                ):
                     return True
 
         return False
 
-    def config_embedding_set_model(self, model_name: str, dry_run: bool = False) -> dict:
+    def config_embedding_set_model(
+        self, model_name: str, dry_run: bool = False
+    ) -> dict:
         """Switch the embedding model. Requires re-indexing.
 
         Args:
@@ -2237,11 +2903,16 @@ project: {project or "default"}
             }
 
         config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_text(json.dumps({
-            "embedding_model": model_name,
-            "previous_model": current_model,
-            "switched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        }, indent=2))
+        config_path.write_text(
+            json.dumps(
+                {
+                    "embedding_model": model_name,
+                    "previous_model": current_model,
+                    "switched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                },
+                indent=2,
+            )
+        )
 
         with self._model_lock:
             self._model = None

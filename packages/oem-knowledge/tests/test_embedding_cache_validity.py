@@ -31,9 +31,15 @@ DEFAULT_BLOB_TOK = "blob-tok"
 
 # ========== Helpers ==========
 
-def write_hf_cache(root, snapshot_id=DEFAULT_SNAPSHOT,
-                   refs_content=DEFAULT_SNAPSHOT + "\n", meta=None,
-                   blobs=(), nested_blobs=()):
+
+def write_hf_cache(
+    root,
+    snapshot_id=DEFAULT_SNAPSHOT,
+    refs_content=DEFAULT_SNAPSHOT + "\n",
+    meta=None,
+    blobs=(),
+    nested_blobs=(),
+):
     """Create a HuggingFace-layout fastembed cache under ``root``.
 
     Returns (hf_dir, snap_dir). ``blobs`` are written flat at
@@ -63,8 +69,9 @@ def write_hf_cache(root, snapshot_id=DEFAULT_SNAPSHOT,
     return hf_dir, snap_dir
 
 
-def write_legacy_gcs(root, dir_name, onnx_bytes=b"onnx-bytes",
-                     tokenizer_bytes=b"tokenizer-bytes"):
+def write_legacy_gcs(
+    root, dir_name, onnx_bytes=b"onnx-bytes", tokenizer_bytes=b"tokenizer-bytes"
+):
     """Create a legacy GCS-layout fastembed cache directory."""
     gcs_dir = root / dir_name
     gcs_dir.mkdir(parents=True, exist_ok=True)
@@ -110,8 +117,11 @@ def cache_env(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "fastembed.common.utils", utils)
     monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: root_home))
 
-    return {"engine": engine, "root_a": root_home / ".cache" / "fastembed",
-            "root_b": root_custom}
+    return {
+        "engine": engine,
+        "root_a": root_home / ".cache" / "fastembed",
+        "root_b": root_custom,
+    }
 
 
 def install_mock_named_fastembed(monkeypatch, tmp_path):
@@ -135,12 +145,15 @@ def install_mock_named_fastembed(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "fastembed", fake)
     monkeypatch.setitem(sys.modules, "fastembed.common", common)
     monkeypatch.setitem(sys.modules, "fastembed.common.utils", utils)
-    monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: tmp_path / "home-cache"))
+    monkeypatch.setattr(
+        pathlib.Path, "home", classmethod(lambda cls: tmp_path / "home-cache")
+    )
 
     return engine
 
 
 # ========== Test 1: Valid HF layout is ready ==========
+
 
 def test_valid_hf_layout_in_both_roots_is_ready(cache_env):
     """A complete HF layout in both cache roots validates as ready."""
@@ -152,15 +165,18 @@ def test_valid_hf_layout_in_both_roots_is_ready(cache_env):
 
 # ========== Test 2: Empty refs/main is rejected ==========
 
+
 def test_hf_refs_main_empty_is_rejected(cache_env):
     """An empty refs/main yields no snapshot id, so the cache is rejected."""
     env = cache_env
-    write_hf_cache(env["root_a"], refs_content="",
-                   blobs=(DEFAULT_BLOB_ONNX, DEFAULT_BLOB_TOK))
+    write_hf_cache(
+        env["root_a"], refs_content="", blobs=(DEFAULT_BLOB_ONNX, DEFAULT_BLOB_TOK)
+    )
     assert env["engine"].embedding_cache_ready() is False
 
 
 # ========== Test 3: Missing snapshots dir is rejected ==========
+
 
 def test_hf_snapshot_dir_missing_is_rejected(cache_env):
     """refs/main points at a snapshot dir that does not exist."""
@@ -174,6 +190,7 @@ def test_hf_snapshot_dir_missing_is_rejected(cache_env):
 
 # ========== Test 4: Malformed metadata is rejected ==========
 
+
 def test_hf_metadata_malformed_plain_string_is_rejected(cache_env):
     """files_metadata.json containing a JSON string (not a dict/list)."""
     env = cache_env
@@ -182,12 +199,14 @@ def test_hf_metadata_malformed_plain_string_is_rejected(cache_env):
     (hf_dir / "refs").mkdir(parents=True, exist_ok=True)
     (hf_dir / "refs" / "main").write_text(DEFAULT_SNAPSHOT + "\n", encoding="utf-8")
     snap_dir.mkdir(parents=True, exist_ok=True)
-    (snap_dir / "files_metadata.json").write_text(json.dumps("just a string"),
-                                                  encoding="utf-8")
+    (snap_dir / "files_metadata.json").write_text(
+        json.dumps("just a string"), encoding="utf-8"
+    )
     assert env["engine"].embedding_cache_ready() is False
 
 
 # ========== Test 5: List entry missing path key is rejected ==========
+
 
 def test_hf_metadata_list_entry_missing_path_is_rejected(cache_env):
     """A metadata list entry without a truthy 'path' key invalidates the cache."""
@@ -196,12 +215,14 @@ def test_hf_metadata_list_entry_missing_path_is_rejected(cache_env):
         {"blob": DEFAULT_BLOB_ONNX},
         {"path": TOKENIZER_PATH, "blob": DEFAULT_BLOB_TOK},
     ]
-    write_hf_cache(env["root_a"], meta=meta,
-                   blobs=(DEFAULT_BLOB_ONNX, DEFAULT_BLOB_TOK))
+    write_hf_cache(
+        env["root_a"], meta=meta, blobs=(DEFAULT_BLOB_ONNX, DEFAULT_BLOB_TOK)
+    )
     assert env["engine"].embedding_cache_ready() is False
 
 
 # ========== Test 6: Metadata referencing a missing blob is rejected ==========
+
 
 def test_hf_metadata_references_missing_blob_is_rejected(cache_env):
     """An entry whose blob file does not exist anywhere in blobs/."""
@@ -216,38 +237,49 @@ def test_hf_metadata_references_missing_blob_is_rejected(cache_env):
 
 # ========== Test 7: Nested blobs/<2-prefix>/<rest> layout is ready ==========
 
+
 def test_hf_blob_in_nested_prefix_layout_is_ready(cache_env):
     """Blobs stored at blobs/<2-char-prefix>/<rest> are found (string-form
     metadata entries are accepted as blob ids)."""
     env = cache_env
     nested = "abcdef123456"
     meta = {ONNX_PATH: nested, TOKENIZER_PATH: {"blob": DEFAULT_BLOB_TOK}}
-    write_hf_cache(env["root_a"], meta=meta, nested_blobs=(nested,),
-                   blobs=(DEFAULT_BLOB_TOK,))
+    write_hf_cache(
+        env["root_a"], meta=meta, nested_blobs=(nested,), blobs=(DEFAULT_BLOB_TOK,)
+    )
     assert env["engine"].embedding_cache_ready() is True
 
 
 # ========== Test 8: Missing model_optimized.onnx key is rejected ==========
 
+
 def test_hf_metadata_missing_onnx_key_is_rejected(cache_env):
     """Metadata lacking a model_optimized.onnx entry is rejected."""
     env = cache_env
-    write_hf_cache(env["root_a"], meta={TOKENIZER_PATH: {"blob": DEFAULT_BLOB_TOK}},
-                   blobs=(DEFAULT_BLOB_TOK,))
+    write_hf_cache(
+        env["root_a"],
+        meta={TOKENIZER_PATH: {"blob": DEFAULT_BLOB_TOK}},
+        blobs=(DEFAULT_BLOB_TOK,),
+    )
     assert env["engine"].embedding_cache_ready() is False
 
 
 # ========== Test 9: Missing tokenizer.json key is rejected ==========
 
+
 def test_hf_metadata_missing_tokenizer_key_is_rejected(cache_env):
     """Metadata lacking a tokenizer.json entry is rejected."""
     env = cache_env
-    write_hf_cache(env["root_a"], meta={ONNX_PATH: {"blob": DEFAULT_BLOB_ONNX}},
-                   blobs=(DEFAULT_BLOB_ONNX,))
+    write_hf_cache(
+        env["root_a"],
+        meta={ONNX_PATH: {"blob": DEFAULT_BLOB_ONNX}},
+        blobs=(DEFAULT_BLOB_ONNX,),
+    )
     assert env["engine"].embedding_cache_ready() is False
 
 
 # ========== Test 10: Legacy GCS layout is ready ==========
+
 
 def test_legacy_gcs_bge_small_layout_is_ready(cache_env):
     """Legacy GCS dir bge-small-en-v1.5 with non-empty model.onnx and
@@ -259,15 +291,18 @@ def test_legacy_gcs_bge_small_layout_is_ready(cache_env):
 
 # ========== Test 11: Legacy GCS empty files are rejected ==========
 
+
 def test_legacy_gcs_fast_layout_empty_files_rejected(cache_env):
     """Legacy GCS dir fast-bge-small-en-v1.5 with 0-byte files is rejected."""
     env = cache_env
-    write_legacy_gcs(env["root_a"], "fast-bge-small-en-v1.5",
-                     onnx_bytes=b"", tokenizer_bytes=b"")
+    write_legacy_gcs(
+        env["root_a"], "fast-bge-small-en-v1.5", onnx_bytes=b"", tokenizer_bytes=b""
+    )
     assert env["engine"].embedding_cache_ready() is False
 
 
 # ========== Test 12: Any-root semantics across the two cache roots ==========
+
 
 def test_first_root_valid_second_root_invalid_still_ready(cache_env):
     """The two cache roots are validated with ANY semantics: a valid first
@@ -295,6 +330,7 @@ def test_both_roots_invalid_is_rejected(cache_env):
 
 # ========== Test 13: MockTextEmbedding shortcut returns ready ==========
 
+
 def test_mock_named_text_embedding_shortcuts_to_ready(monkeypatch, tmp_path):
     """When fastembed.TextEmbedding.__name__ == 'MockTextEmbedding' the
     validator returns True immediately, even with zero cache dirs on disk."""
@@ -304,6 +340,7 @@ def test_mock_named_text_embedding_shortcuts_to_ready(monkeypatch, tmp_path):
 
 # ========== Extra branch coverage ==========
 
+
 def test_hf_metadata_list_form_is_ready(cache_env):
     """A list-form metadata (entries with 'path' keys) validates."""
     env = cache_env
@@ -311,8 +348,9 @@ def test_hf_metadata_list_form_is_ready(cache_env):
         {"path": ONNX_PATH, "blob": DEFAULT_BLOB_ONNX},
         {"path": TOKENIZER_PATH, "blob": DEFAULT_BLOB_TOK},
     ]
-    write_hf_cache(env["root_a"], meta=meta,
-                   blobs=(DEFAULT_BLOB_ONNX, DEFAULT_BLOB_TOK))
+    write_hf_cache(
+        env["root_a"], meta=meta, blobs=(DEFAULT_BLOB_ONNX, DEFAULT_BLOB_TOK)
+    )
     assert env["engine"].embedding_cache_ready() is True
 
 

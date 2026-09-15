@@ -66,7 +66,11 @@ def _top1_hit(paths, relevant):
 def _index_storage_bytes(path):
     return sum(
         candidate.stat().st_size
-        for candidate in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm"))
+        for candidate in (
+            path,
+            path.with_name(path.name + "-wal"),
+            path.with_name(path.name + "-shm"),
+        )
         if candidate.exists()
     )
 
@@ -136,9 +140,12 @@ class BenchmarkSemanticEmbedding:
                     expanded.extend([synonym, synonym, synonym])
             vector = [0.0] * self.dimension
             for token in expanded:
-                slot = int.from_bytes(
-                    hashlib.sha256(token.encode("utf-8")).digest()[:4], "big"
-                ) % self.dimension
+                slot = (
+                    int.from_bytes(
+                        hashlib.sha256(token.encode("utf-8")).digest()[:4], "big"
+                    )
+                    % self.dimension
+                )
                 vector[slot] += 1.0
             noise = hashlib.sha256(text.encode("utf-8")).digest()
             for offset in range(4):
@@ -172,9 +179,7 @@ def test_source_retrieval_benchmark(tmp_path):
     eng.source.index()
     discovery = eng.source.discover_files()
     indexed_paths = {
-        item.rel_path
-        for item in discovery.discovered_files
-        if item.eligible
+        item.rel_path for item in discovery.discovered_files if item.eligible
     }
     index_latency_ms = (time.perf_counter() - started) * 1000
     cases = data["cases"]
@@ -199,13 +204,12 @@ def test_source_retrieval_benchmark(tmp_path):
             timings.append((time.perf_counter() - started) * 1000)
     exact = [(c, p) for c, p in quality if c["kind"] == "exact_identifier"]
     semantic = [(c, p) for c, p in quality if c["kind"] == "semantic_paraphrase"]
-    labeled_targets = {
-        path for case, _ in semantic for path in case["relevant_paths"]
-    }
+    labeled_targets = {path for case, _ in semantic for path in case["relevant_paths"]}
     eligible_target_paths = labeled_targets & indexed_paths
     indexed_target_paths = eligible_target_paths & indexed_paths
     excluded_semantic = [
-        case for case, _ in semantic
+        case
+        for case, _ in semantic
         if not set(case["relevant_paths"]) <= eligible_target_paths
     ]
     evaluated_semantic = [
@@ -214,25 +218,41 @@ def test_source_retrieval_benchmark(tmp_path):
         if set(case["relevant_paths"]) <= eligible_target_paths
     ]
     exact_top1 = sum(_top1_hit(p, c["relevant_paths"]) for c, p in exact) / len(exact)
-    semantic_hit = sum(_hit_at_5(p, c["relevant_paths"]) for c, p in evaluated_semantic) / len(evaluated_semantic)
-    misses = [c["id"] for c, p in evaluated_semantic if not _hit_at_5(p, c["relevant_paths"])]
+    semantic_hit = sum(
+        _hit_at_5(p, c["relevant_paths"]) for c, p in evaluated_semantic
+    ) / len(evaluated_semantic)
+    misses = [
+        c["id"] for c, p in evaluated_semantic if not _hit_at_5(p, c["relevant_paths"])
+    ]
     layout = eng.layout()
     summary = {
-        "fixture_version": data["version"], "case_count": len(cases),
-        "fixture_path_count": len(data["corpus"]), "indexed_path_count": len(indexed_paths),
-        "labeled_target_count": len(labeled_targets), "indexed_target_count": len(indexed_target_paths),
+        "fixture_version": data["version"],
+        "case_count": len(cases),
+        "fixture_path_count": len(data["corpus"]),
+        "indexed_path_count": len(indexed_paths),
+        "labeled_target_count": len(labeled_targets),
+        "indexed_target_count": len(indexed_target_paths),
         "eligible_target_count": len(eligible_target_paths),
-        "eligible_target_coverage": len(indexed_target_paths) / len(eligible_target_paths),
+        "eligible_target_coverage": len(indexed_target_paths)
+        / len(eligible_target_paths),
         "fixture_target_coverage": len(eligible_target_paths) / len(labeled_targets),
         "uncovered_target_paths": sorted(labeled_targets - indexed_paths),
-        "exact_case_count": len(exact), "semantic_case_count": len(semantic),
+        "exact_case_count": len(exact),
+        "semantic_case_count": len(semantic),
         "semantic_evaluated_case_count": len(evaluated_semantic),
         "semantic_excluded_case_ids": [c["id"] for c in excluded_semantic],
         "exact_top1_hit_rate": exact_top1,
-        "exact_mrr_at_5": sum(_reciprocal_rank(p, c["relevant_paths"]) for c, p in exact) / len(exact),
+        "exact_mrr_at_5": sum(
+            _reciprocal_rank(p, c["relevant_paths"]) for c, p in exact
+        )
+        / len(exact),
         "semantic_hit_at_5": semantic_hit,
-        "semantic_mrr_at_5": sum(_reciprocal_rank(p, c["relevant_paths"]) for c, p in evaluated_semantic) / len(evaluated_semantic),
-        "semantic_miss_case_ids": misses, "index_latency_ms": index_latency_ms,
+        "semantic_mrr_at_5": sum(
+            _reciprocal_rank(p, c["relevant_paths"]) for c, p in evaluated_semantic
+        )
+        / len(evaluated_semantic),
+        "semantic_miss_case_ids": misses,
+        "index_latency_ms": index_latency_ms,
         "median_search_latency_ms": statistics.median(timings),
         "source_index_bytes": _index_storage_bytes(layout.source_index_db_path),
         "source_manifest_bytes": layout.source_manifest_path.stat().st_size,
@@ -242,10 +262,20 @@ def test_source_retrieval_benchmark(tmp_path):
     assert len(evaluated_semantic) == 10
     assert len(summary["semantic_excluded_case_ids"]) == 3
     assert set(summary["semantic_excluded_case_ids"]) == {
-        "semantic-example", "semantic-config", "semantic-generated"
+        "semantic-example",
+        "semantic-config",
+        "semantic-generated",
     }
     assert summary["eligible_target_coverage"] == 1.0
-    assert all(0 <= summary[key] <= 1 for key in ("exact_top1_hit_rate", "exact_mrr_at_5", "semantic_hit_at_5", "semantic_mrr_at_5"))
+    assert all(
+        0 <= summary[key] <= 1
+        for key in (
+            "exact_top1_hit_rate",
+            "exact_mrr_at_5",
+            "semantic_hit_at_5",
+            "semantic_mrr_at_5",
+        )
+    )
     assert set(misses) <= {c["id"] for c, _ in semantic}
     hybrid_root = tmp_path / "hybrid"
     hybrid_root.mkdir()
@@ -259,9 +289,7 @@ def test_source_retrieval_benchmark(tmp_path):
     hybrid.source.index()
     hybrid_discovery = hybrid.source.discover_files()
     hybrid_indexed_paths = {
-        item.rel_path
-        for item in hybrid_discovery.discovered_files
-        if item.eligible
+        item.rel_path for item in hybrid_discovery.discovered_files if item.eligible
     }
     hybrid_index_latency_ms = (time.perf_counter() - started) * 1000
     hybrid_quality = []
@@ -272,22 +300,43 @@ def test_source_retrieval_benchmark(tmp_path):
         hybrid_timings.append((time.perf_counter() - started) * 1000)
         hybrid_quality.append((case, _paths(result)))
     hexact = [(c, p) for c, p in hybrid_quality if c["kind"] == "exact_identifier"]
-    hsemantic = [(c, p) for c, p in hybrid_quality if c["kind"] == "semantic_paraphrase"]
-    hsemantic = [(c, p) for c, p in hsemantic if set(c["relevant_paths"]) <= hybrid_indexed_paths]
-    hybrid_semantic_hit = sum(_hit_at_5(p, c["relevant_paths"]) for c, p in hsemantic) / len(hsemantic)
-    hybrid_exact_top1 = sum(_top1_hit(p, c["relevant_paths"]) for c, p in hexact) / len(hexact)
-    summary.update({
-        "hybrid_exact_top1_hit_rate": hybrid_exact_top1,
-        "hybrid_exact_mrr_at_5": sum(_reciprocal_rank(p, c["relevant_paths"]) for c, p in hexact) / len(hexact),
-        "hybrid_semantic_hit_at_5": hybrid_semantic_hit,
-        "hybrid_semantic_mrr_at_5": sum(_reciprocal_rank(p, c["relevant_paths"]) for c, p in hsemantic) / len(hsemantic),
-        "semantic_hit_at_5_gain": hybrid_semantic_hit - semantic_hit,
-        "hybrid_index_latency_ms": hybrid_index_latency_ms,
-        "hybrid_median_search_latency_ms": statistics.median(hybrid_timings),
-        "hybrid_source_index_bytes": _index_storage_bytes(hybrid.layout().source_index_db_path),
-        "hybrid_source_manifest_bytes": hybrid.layout().source_manifest_path.stat().st_size,
-        "hybrid_quality_gate_passed": hybrid_exact_top1 == 1.0 and hybrid_semantic_hit >= semantic_hit + 0.15,
-    })
+    hsemantic = [
+        (c, p) for c, p in hybrid_quality if c["kind"] == "semantic_paraphrase"
+    ]
+    hsemantic = [
+        (c, p) for c, p in hsemantic if set(c["relevant_paths"]) <= hybrid_indexed_paths
+    ]
+    hybrid_semantic_hit = sum(
+        _hit_at_5(p, c["relevant_paths"]) for c, p in hsemantic
+    ) / len(hsemantic)
+    hybrid_exact_top1 = sum(_top1_hit(p, c["relevant_paths"]) for c, p in hexact) / len(
+        hexact
+    )
+    summary.update(
+        {
+            "hybrid_exact_top1_hit_rate": hybrid_exact_top1,
+            "hybrid_exact_mrr_at_5": sum(
+                _reciprocal_rank(p, c["relevant_paths"]) for c, p in hexact
+            )
+            / len(hexact),
+            "hybrid_semantic_hit_at_5": hybrid_semantic_hit,
+            "hybrid_semantic_mrr_at_5": sum(
+                _reciprocal_rank(p, c["relevant_paths"]) for c, p in hsemantic
+            )
+            / len(hsemantic),
+            "semantic_hit_at_5_gain": hybrid_semantic_hit - semantic_hit,
+            "hybrid_index_latency_ms": hybrid_index_latency_ms,
+            "hybrid_median_search_latency_ms": statistics.median(hybrid_timings),
+            "hybrid_source_index_bytes": _index_storage_bytes(
+                hybrid.layout().source_index_db_path
+            ),
+            "hybrid_source_manifest_bytes": hybrid.layout()
+            .source_manifest_path.stat()
+            .st_size,
+            "hybrid_quality_gate_passed": hybrid_exact_top1 == 1.0
+            and hybrid_semantic_hit >= semantic_hit + 0.15,
+        }
+    )
     assert hybrid_exact_top1 == 1.0
     assert hybrid_semantic_hit >= semantic_hit + 0.15
     assert summary["hybrid_quality_gate_passed"]

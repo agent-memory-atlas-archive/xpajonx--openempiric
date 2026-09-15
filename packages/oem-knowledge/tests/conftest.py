@@ -3,6 +3,7 @@ import sys
 import re
 import math
 
+
 class MockTextEmbedding:
     def __init__(self, *args, **kwargs):
         self.model_name = kwargs.get("model_name", "mock")
@@ -21,7 +22,7 @@ class MockTextEmbedding:
             if words:
                 for w in words:
                     w = synonyms.get(w, w)
-                    idx = (hash(w) & 0xffffffff) % 384
+                    idx = (hash(w) & 0xFFFFFFFF) % 384
                     vec[idx] += 1.0
                 norm = math.sqrt(sum(x * x for x in vec))
                 if norm > 0:
@@ -29,16 +30,19 @@ class MockTextEmbedding:
             embeddings.append(vec)
         return embeddings
 
+
 @pytest.fixture(autouse=True, scope="session")
 def mock_fastembed_session():
     class DummyFastembed:
         TextEmbedding = MockTextEmbedding
+
     sys.modules["fastembed"] = DummyFastembed
 
 
 @pytest.fixture(autouse=True, scope="session")
 def setup_mock_llm_env():
     import os
+
     os.environ["OEM_MOCK_LLM"] = "true"
 
 
@@ -48,4 +52,3 @@ def mock_codex_env(tmp_path, monkeypatch):
     sandbox = tmp_path / "sandbox-codex"
     monkeypatch.setenv("OEM_CODEX_HOME", str(sandbox))
     monkeypatch.setenv("CODEX_HOME", str(sandbox))
-

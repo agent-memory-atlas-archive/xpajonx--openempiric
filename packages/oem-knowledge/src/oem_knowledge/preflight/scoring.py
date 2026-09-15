@@ -3,7 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .models import ConceptMetadata, MemoryMetadata, PreflightMatch, SkillMetadata
-from .triggers import contains_phrase, lexical_overlap, normalize_text, shared_tokens, unique_tokens
+from .triggers import (
+    contains_phrase,
+    lexical_overlap,
+    normalize_text,
+    shared_tokens,
+    unique_tokens,
+)
 
 APPROVED_SKILL_EXACT_TRIGGER_WEIGHT = 6.0
 EXACT_CONCEPT_TITLE_WEIGHT = 5.0
@@ -22,6 +28,10 @@ MEMORY_TYPE_WEIGHTS: dict[str, float] = {
     "failure": 2.5,
     "outcome": 2.0,
     "observation": 1.0,
+    "preference": 2.5,
+    "technical_handoff": 2.5,
+    "workaround": 2.5,
+    "debug_note": 2.0,
 }
 
 REQUIRED_THRESHOLD = 8.0
@@ -61,7 +71,11 @@ def score_skill(task: str, skill: SkillMetadata) -> ScoreBreakdown:
             reasons.append(f"skill alias match: {alias}")
             break
 
-    skill_tokens = unique_tokens(" ".join([skill.title, skill.behavior, *skill.tags, *skill.aliases, *skill.triggers]))
+    skill_tokens = unique_tokens(
+        " ".join(
+            [skill.title, skill.behavior, *skill.tags, *skill.aliases, *skill.triggers]
+        )
+    )
     overlap_ratio = lexical_overlap(task_tokens, skill_tokens)
     if overlap_ratio >= 0.2 or len(shared_tokens(task_tokens, skill_tokens)) >= 2:
         score += LEXICAL_OVERLAP_WEIGHT
@@ -71,7 +85,10 @@ def score_skill(task: str, skill: SkillMetadata) -> ScoreBreakdown:
         score -= STALE_STATUS_PENALTY
         reasons.append(f"status penalty: {skill.status}")
 
-    return ScoreBreakdown(score=max(score, 0.0), reason=", ".join(reasons) or "no significant skill signals")
+    return ScoreBreakdown(
+        score=max(score, 0.0),
+        reason=", ".join(reasons) or "no significant skill signals",
+    )
 
 
 def score_concept(task: str, concept: ConceptMetadata) -> ScoreBreakdown:
@@ -102,7 +119,9 @@ def score_concept(task: str, concept: ConceptMetadata) -> ScoreBreakdown:
             reasons.append(f"concept alias match: {alias}")
             break
 
-    concept_tokens = unique_tokens(" ".join([concept.title, concept.summary, *concept.tags, *concept.aliases]))
+    concept_tokens = unique_tokens(
+        " ".join([concept.title, concept.summary, *concept.tags, *concept.aliases])
+    )
     overlap_ratio = lexical_overlap(task_tokens, concept_tokens)
     if overlap_ratio >= 0.2 or len(shared_tokens(task_tokens, concept_tokens)) >= 2:
         score += LEXICAL_OVERLAP_WEIGHT
@@ -112,11 +131,15 @@ def score_concept(task: str, concept: ConceptMetadata) -> ScoreBreakdown:
         score -= STALE_STATUS_PENALTY
         reasons.append(f"status penalty: {concept.status}")
 
-    return ScoreBreakdown(score=max(score, 0.0), reason=", ".join(reasons) or "no significant concept signals")
+    return ScoreBreakdown(
+        score=max(score, 0.0),
+        reason=", ".join(reasons) or "no significant concept signals",
+    )
 
 
 def _detect_memory_type(title: str | None, snippet: str | None) -> str:
     from oem_knowledge.memory_ranking import classify_memory_type as classify
+
     return classify("", title, snippet or "")
 
 
@@ -126,7 +149,11 @@ def score_memory(task: str, memory: MemoryMetadata) -> ScoreBreakdown:
     memory_tokens = unique_tokens(memory_text)
     overlap_ratio = lexical_overlap(task_tokens, memory_tokens)
     if overlap_ratio >= 0.15 or len(shared_tokens(task_tokens, memory_tokens)) >= 2:
-        memory_type = _detect_memory_type(memory.title, memory.snippet)
+        memory_type = (
+            memory.memory_type.strip().casefold()
+            if memory.memory_type and memory.memory_type.strip()
+            else _detect_memory_type(memory.title, memory.snippet)
+        )
         multiplier = MEMORY_TYPE_WEIGHTS.get(memory_type, 1.0)
         score = MEMORY_HIT_WEIGHT * multiplier
         return ScoreBreakdown(score=score, reason=f"memory {memory_type} hit")

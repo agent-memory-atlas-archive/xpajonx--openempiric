@@ -4,7 +4,11 @@ import json
 import sqlite3
 from pathlib import Path
 
-from oem_knowledge.instructions.ledger import get_active_directives, get_db_connection, index_source_file
+from oem_knowledge.instructions.ledger import (
+    get_active_directives,
+    get_db_connection,
+    index_source_file,
+)
 from oem_knowledge.instructions.matcher import match_directives
 
 
@@ -39,7 +43,13 @@ def _directive(
 def test_directive_stopword_the_does_not_match():
     matches = match_directives(
         "the current project",
-        [_directive(title="Current Content-Machine Contract", rule="MUST follow content-machine rules", triggers=["current"])],
+        [
+            _directive(
+                title="Current Content-Machine Contract",
+                rule="MUST follow content-machine rules",
+                triggers=["current"],
+            )
+        ],
     )
     assert len(matches) == 0
 
@@ -47,7 +57,13 @@ def test_directive_stopword_the_does_not_match():
 def test_directive_single_article_overlap_ignored():
     matches = match_directives(
         "the project",
-        [_directive(title="Some Project Directive", rule="MUST follow project rules", triggers=["project"])],
+        [
+            _directive(
+                title="Some Project Directive",
+                rule="MUST follow project rules",
+                triggers=["project"],
+            )
+        ],
     )
     assert len(matches) == 0
 
@@ -55,7 +71,12 @@ def test_directive_single_article_overlap_ignored():
 def test_directive_stopwords_do_not_contribute_to_score():
     matches = match_directives(
         "the langgraph storm",
-        [_directive(title="LangGraph STORM Research Pipeline", rule="MUST follow LangGraph STORM pipeline steps")],
+        [
+            _directive(
+                title="LangGraph STORM Research Pipeline",
+                rule="MUST follow LangGraph STORM pipeline steps",
+            )
+        ],
     )
     assert len(matches) == 1
     assert "the" not in matches[0].get("matched_tokens", [])
@@ -65,7 +86,12 @@ def test_directive_stopwords_do_not_contribute_to_score():
 def test_directive_single_generic_current_cannot_force_required():
     matches = match_directives(
         "current",
-        [_directive(title="Current Content-Machine Contract", rule="MUST follow content-machine rules")],
+        [
+            _directive(
+                title="Current Content-Machine Contract",
+                rule="MUST follow content-machine rules",
+            )
+        ],
     )
     assert len(matches) == 0
 
@@ -97,7 +123,13 @@ def test_directive_requires_two_semantic_tokens_for_positive_match():
 def test_critical_directive_still_requires_semantic_relevance():
     matches = match_directives(
         "review current OEM health",
-        [_directive(title="Current Content-Machine Contract", rule="MUST apply content-machine checks", triggers=["current"])],
+        [
+            _directive(
+                title="Current Content-Machine Contract",
+                rule="MUST apply content-machine checks",
+                triggers=["current"],
+            )
+        ],
     )
     assert len(matches) == 0
 
@@ -105,7 +137,13 @@ def test_critical_directive_still_requires_semantic_relevance():
 def test_always_on_directive_can_force_required():
     match = match_directives(
         "unrelated task",
-        [_directive(title="Global Safety Contract", rule="MUST always preserve safety", always_on=True)],
+        [
+            _directive(
+                title="Global Safety Contract",
+                rule="MUST always preserve safety",
+                always_on=True,
+            )
+        ],
     )[0]
 
     assert match["match_class"] == "global_always_on_directive"
@@ -116,7 +154,12 @@ def test_always_on_directive_can_force_required():
 def test_semantic_langgraph_storm_directive_still_matches():
     match = match_directives(
         "continue LangGraph STORM research pipeline implementation",
-        [_directive(title="LangGraph STORM Research Pipeline", rule="MUST follow LangGraph STORM pipeline steps")],
+        [
+            _directive(
+                title="LangGraph STORM Research Pipeline",
+                rule="MUST follow LangGraph STORM pipeline steps",
+            )
+        ],
     )[0]
 
     assert match["match_class"] == "semantic_directive_match"
@@ -127,7 +170,13 @@ def test_semantic_langgraph_storm_directive_still_matches():
 def test_generic_only_matches_omitted_from_normal_results():
     matches = match_directives(
         "review current OEM health",
-        [_directive(title="Current Content-Machine Contract", rule="MUST apply content-machine checks", triggers=["current"])],
+        [
+            _directive(
+                title="Current Content-Machine Contract",
+                rule="MUST apply content-machine checks",
+                triggers=["current"],
+            )
+        ],
     )
 
     assert len(matches) == 0
@@ -136,7 +185,12 @@ def test_generic_only_matches_omitted_from_normal_results():
 def test_matched_tokens_never_include_hard_stopwords():
     match = match_directives(
         "the and langgraph storm",
-        [_directive(title="LangGraph STORM Research Pipeline", rule="MUST follow LangGraph STORM pipeline steps")],
+        [
+            _directive(
+                title="LangGraph STORM Research Pipeline",
+                rule="MUST follow LangGraph STORM pipeline steps",
+            )
+        ],
     )[0]
 
     for token in ("the", "and"):
@@ -148,7 +202,12 @@ def test_matched_tokens_never_include_hard_stopwords():
 def test_fix_with_semantic_tokens_can_match_relevant_directive():
     match = match_directives(
         "fix NotebookLM source_ids timeout",
-        [_directive(title="NotebookLM Adapter", rule="MUST handle source_ids timeout correctly")],
+        [
+            _directive(
+                title="NotebookLM Adapter",
+                rule="MUST handle source_ids timeout correctly",
+            )
+        ],
     )[0]
 
     assert match["match_class"] == "semantic_directive_match"
@@ -158,7 +217,12 @@ def test_fix_with_semantic_tokens_can_match_relevant_directive():
 def test_phrase_overlap_ignores_stopword_only_phrases():
     matches = match_directives(
         "the current project",
-        [_directive(title="Current Project Contract", rule="MUST inspect current project context")],
+        [
+            _directive(
+                title="Current Project Contract",
+                rule="MUST inspect current project context",
+            )
+        ],
     )
     assert len(matches) == 0
 
@@ -166,7 +230,12 @@ def test_phrase_overlap_ignores_stopword_only_phrases():
 def test_oem_health_phrase_can_match_oem_health_directive():
     match = match_directives(
         "review OEM health output",
-        [_directive(title="OEM Health Check Workflow", rule="MUST inspect OEM health output carefully")],
+        [
+            _directive(
+                title="OEM Health Check Workflow",
+                rule="MUST inspect OEM health output carefully",
+            )
+        ],
     )[0]
 
     assert match["match_class"] == "semantic_directive_match"
@@ -178,7 +247,13 @@ def test_oem_health_phrase_can_match_oem_health_directive():
 def test_scope_global_implies_always_on():
     match = match_directives(
         "unrelated task",
-        [_directive(title="Global Safety Contract", rule="MUST always preserve safety", scope="global")],
+        [
+            _directive(
+                title="Global Safety Contract",
+                rule="MUST always preserve safety",
+                scope="global",
+            )
+        ],
     )[0]
 
     assert match["match_class"] == "global_always_on_directive"
@@ -217,7 +292,9 @@ def test_instruction_ledger_adds_always_on_column_idempotently(tmp_path: Path):
 
     conn = get_db_connection(db_path)
     get_db_connection(db_path).close()
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(directives)").fetchall()}
+    columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(directives)").fetchall()
+    }
     conn.close()
 
     assert "always_on" in columns
@@ -234,7 +311,12 @@ def test_output_alone_not_high_confidence_domain_token():
 def test_oem_health_output_phrase_matches_specific_health_directive():
     matches = match_directives(
         "review OEM health output",
-        [_directive(title="OEM Health Check Workflow", rule="MUST inspect OEM health output carefully")],
+        [
+            _directive(
+                title="OEM Health Check Workflow",
+                rule="MUST inspect OEM health output carefully",
+            )
+        ],
     )
     assert len(matches) == 1
     match = matches[0]
@@ -260,18 +342,33 @@ def test_dedup_runs_after_invalid_matches_are_filtered():
 def test_rejected_stopword_match_does_not_emit_zero_score_candidate():
     matches = match_directives(
         "the",
-        [_directive(title="Current Content-Machine Contract", rule="MUST apply content-machine contract")],
+        [
+            _directive(
+                title="Current Content-Machine Contract",
+                rule="MUST apply content-machine contract",
+            )
+        ],
     )
     assert len(matches) == 0
 
 
 def test_generic_prompt_directive_count_below_threshold():
     directives = [
-        _directive(title="Current Content-Machine Contract", rule="MUST apply content-machine contract"),
+        _directive(
+            title="Current Content-Machine Contract",
+            rule="MUST apply content-machine contract",
+        ),
         _directive(title="OEM Health Check", rule="MUST check OEM health"),
-        _directive(title="LangGraph STORM", rule="MUST follow LangGraph STORM pipeline steps"),
+        _directive(
+            title="LangGraph STORM", rule="MUST follow LangGraph STORM pipeline steps"
+        ),
     ]
     # Generic prompt should not flood directives
-    assert len(match_directives("continue working on the current project", directives)) == 0
-    assert len(match_directives("fix the story page responsive layout", directives)) <= 2
+    assert (
+        len(match_directives("continue working on the current project", directives))
+        == 0
+    )
+    assert (
+        len(match_directives("fix the story page responsive layout", directives)) <= 2
+    )
     assert len(match_directives("review current OEM health", directives)) <= 2

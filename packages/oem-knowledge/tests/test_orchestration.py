@@ -1,6 +1,7 @@
 import pytest
 from oem_knowledge.engine import KnowledgeEngine
 
+
 def test_engine_delegation(tmp_path):
     # Initialize a KnowledgeEngine pointing to a temp directory
     engine = KnowledgeEngine(project_path=tmp_path)
@@ -19,7 +20,9 @@ def test_engine_delegation(tmp_path):
 
     # Verify evaluate_concept_status
     cdata = {"concept_id": "concept_001", "canonical_name": "test-concept"}
-    updated_cdata = engine.state.evaluate_concept_status(cdata, "observation", "session_1")
+    updated_cdata = engine.state.evaluate_concept_status(
+        cdata, "observation", "session_1"
+    )
     assert updated_cdata["status"] == "candidate"
 
     # Verify explain_concept
@@ -97,6 +100,7 @@ def test_report_includes_extracted_concepts(tmp_path):
     assert report_path is not None
 
     import json
+
     report_text = open(report_path).read()
     report_events = json.loads(report_text.split("```json")[1].split("```")[0])
     event_concepts = [e["concept"] for e in report_events["knowledge_events"]]

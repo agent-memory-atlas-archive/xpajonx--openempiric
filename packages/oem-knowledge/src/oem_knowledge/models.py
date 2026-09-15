@@ -27,6 +27,9 @@ class ConceptData(BaseModel):
     skills: list[str] = Field(default_factory=list, description="Slugs of approved skills linked to this concept")
     scope: Literal["project", "user", "session"] = Field(default="project", description="Memory scope: project, user, or session")
     created_by: str | None = Field(default=None, description="Agent identifier that created this concept")
+    user_id: str | None = None
+    project_id: str | None = None
+    session_id: str | None = None
     last_accessed_at: float = Field(default_factory=time.time, description="Last time this concept was accessed")
     access_count: int = Field(default=0, description="Number of times accessed")
 
@@ -35,7 +38,7 @@ class KnowledgeEvent(BaseModel):
     event_id: str = Field(description="UUID string for event identification")
     timestamp: str = Field(description="ISO 8601 UTC timestamp format")
     project: str = Field(description="Project identifier/directory name")
-    session_id: str = Field(description="Source session ID")
+    session_id: str | None = Field(default=None, description="Source session ID")
     event_type: str = Field(
         description="Type: hypothesis, experiment, validation, failure, decision, deprecation, observation"
     )
@@ -61,6 +64,9 @@ class KnowledgeEvent(BaseModel):
         default=None, description="Subprocess run duration in seconds"
     )
     scope: Literal["project", "user", "session"] = Field(default="project", description="Memory scope: project, user, or session")
+    user_id: str | None = None
+    project_id: str | None = None
+    created_by: str | None = None
 
 
 class TodoItem(BaseModel):
@@ -80,6 +86,9 @@ class RetrievalMetrics(BaseModel):
     cache_hits: int = 0
     cache_misses: int = 0
     concepts_retrieved: int = 0
+    results_returned: int = 0
+    fallback_searches: int = 0
+    search_errors: int = 0
 
 
 class ContextMetrics(BaseModel):
@@ -134,7 +143,7 @@ class OutcomeMetrics(BaseModel):
 class OutcomeRecord(BaseModel):
     schema_version: int = 1
     session_id: str
-    outcome: Literal["success", "failure", "abandoned"]
+    outcome: Literal["success", "failure", "abandoned", "success_with_warnings", "partial"]
     referenced_concepts: list[str] = Field(default_factory=list)
     retrieved_concepts: list[str] = Field(default_factory=list)
     reason: str | None = None
@@ -197,4 +206,3 @@ class RetrievalRecord(TypedDict, total=False):
     project: str
     session_id: str
     provenance: dict
-

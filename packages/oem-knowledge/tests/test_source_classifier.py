@@ -8,7 +8,11 @@ from unittest.mock import patch
 import pytest
 
 from oem_knowledge.engine import KnowledgeEngine
-from oem_knowledge.source_classifier import SourceType, classify_source, is_ingestion_eligible
+from oem_knowledge.source_classifier import (
+    SourceType,
+    classify_source,
+    is_ingestion_eligible,
+)
 
 
 @pytest.fixture
@@ -34,7 +38,9 @@ def test_source_classifier_marks_runtime_events_as_oem_runtime_log():
 
 
 def test_source_classifier_marks_project_file_as_ingestion_eligible():
-    classification = classify_source("src/package/module.py", "def hello():\n    pass\n")
+    classification = classify_source(
+        "src/package/module.py", "def hello():\n    pass\n"
+    )
 
     assert classification.source_type == SourceType.PROJECT_FILE
     assert classification.ingestion_eligible is True
@@ -152,6 +158,9 @@ def test_materialization_skips_oem_generated_events(engine, tmp_path):
     assert res["status"] == "success"
     assert res["materialized"] == []
     assert res["skipped_oem_generated_events"] == 1
-    assert res["skipped_oem_generated_event_details"][0]["classifier_source_type"] == "oem_wiki"
+    assert (
+        res["skipped_oem_generated_event_details"][0]["classifier_source_type"]
+        == "oem_wiki"
+    )
     assert engine.state._load_registry(str(tmp_path)) == {}
     assert list(engine._concepts_dir(str(tmp_path)).glob("concept_*.md")) == []

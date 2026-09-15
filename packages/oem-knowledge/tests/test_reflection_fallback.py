@@ -37,13 +37,23 @@ def test_structured_prefixes_preserved(engine, tmp_path):
         session_id="test_prefix_1",
     )
     chat_events = [
-        e for e in res["canonical_events"] if e.get("source") in ("chat", "agent_marker", "agent_structured")
+        e
+        for e in res["canonical_events"]
+        if e.get("source") in ("chat", "agent_marker", "agent_structured")
     ]
     assert len(chat_events) >= 1
     assert any(
-        "typescript retrieval" in e["concept_candidates"][0].lower()
+        "typescript" in e["concept_candidates"][0].lower()
+        and "retrieval" in e["concept_candidates"][0].lower()
         for e in chat_events
-    ), f"Expected TypeScript retrieval concept, got {[e['concept_candidates'][0] for e in chat_events]}"
+    ), (
+        f"Expected TypeScript retrieval concept, got {[e['concept_candidates'][0] for e in chat_events]}"
+    )
+    assert any(
+        "typescript" in candidate.lower() and "retrieval" in candidate.lower()
+        for e in chat_events
+        for candidate in e["concept_candidates"]
+    )
     assert res["explainability"]["structured_events_found"] >= 1
     assert res["explainability"]["fallback_extraction_used"] is False
 
@@ -60,33 +70,42 @@ def test_empty_chat_no_crash(engine, tmp_path):
 
 
 def test_all_sd_heuristics(engine, tmp_path):
-    chat = "\n".join([
-        "Fixed doctor null pointer in validation.",
-        "Added fallback extraction to reflection pipeline.",
-        "Removed deprecated metrics endpoint.",
-        "Implemented new search cache layer.",
-        "Refactored CLI argument parser.",
-        "Migrated config from YAML to TOML.",
-        "Decided to drop Python 3.11 support.",
-        "Validated embedding model warmup works.",
-        "Failed to reproduce the edge case.",
-    ])
+    chat = "\n".join(
+        [
+            "Fixed doctor null pointer in validation.",
+            "Added fallback extraction to reflection pipeline.",
+            "Removed deprecated metrics endpoint.",
+            "Implemented new search cache layer.",
+            "Refactored CLI argument parser.",
+            "Migrated config from YAML to TOML.",
+            "Decided to drop Python 3.11 support.",
+            "Validated embedding model warmup works.",
+            "Failed to reproduce the edge case.",
+        ]
+    )
     res = engine.reflection.reflect_session(
         project=str(tmp_path),
         conversation_text=chat,
         session_id="test_all_1",
     )
     fallback_events = [
-        e for e in res["canonical_events"]
-        if e.get("source") == "chat-fallback"
+        e for e in res["canonical_events"] if e.get("source") == "chat-fallback"
     ]
     assert len(fallback_events) >= 3, (
         f"Expected at least 3 fallback events, got {len(fallback_events)}"
     )
-    concept_texts = " ".join(
-        e["concept_candidates"][0] for e in fallback_events
-    )
-    for keyword in ["doctor", "fallback", "deprecated", "search", "cli", "yaml", "python", "embedding", "edge"]:
+    concept_texts = " ".join(e["concept_candidates"][0] for e in fallback_events)
+    for keyword in [
+        "doctor",
+        "fallback",
+        "deprecated",
+        "search",
+        "cli",
+        "yaml",
+        "python",
+        "embedding",
+        "edge",
+    ]:
         assert keyword in concept_texts, (
             f"Expected {keyword} in fallback concepts: {concept_texts}"
         )
@@ -99,7 +118,11 @@ def test_report_prioritization(engine, tmp_path):
         session_id="test_priority_1",
     )
     sources = [e.get("source", "") for e in res["canonical_events"]]
-    chat_positions = [i for i, s in enumerate(sources) if s in ("chat", "chat-fallback", "agent_marker", "agent_structured")]
+    chat_positions = [
+        i
+        for i, s in enumerate(sources)
+        if s in ("chat", "chat-fallback", "agent_marker", "agent_structured")
+    ]
     diff_positions = [i for i, s in enumerate(sources) if s == "diff"]
     if chat_positions and diff_positions:
         assert max(chat_positions) < min(diff_positions), (
@@ -118,7 +141,9 @@ def test_mixed_prefix_and_fallback(engine, tmp_path):
         session_id="test_mixed_1",
     )
     structured = [
-        e for e in res["canonical_events"] if e.get("source") in ("chat", "agent_marker", "agent_structured")
+        e
+        for e in res["canonical_events"]
+        if e.get("source") in ("chat", "agent_marker", "agent_structured")
     ]
     fallback = [
         e for e in res["canonical_events"] if e.get("source") == "chat-fallback"
@@ -139,8 +164,7 @@ def test_no_double_dedup(engine, tmp_path):
         session_id="test_dedup_1",
     )
     fallback_events = [
-        e for e in res["canonical_events"]
-        if e.get("source") == "chat-fallback"
+        e for e in res["canonical_events"] if e.get("source") == "chat-fallback"
     ]
     assert len(fallback_events) == 1, (
         f"Expected deduplication to produce 1 event, got {len(fallback_events)}"

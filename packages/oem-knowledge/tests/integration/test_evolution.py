@@ -20,9 +20,9 @@ def test_concept_revision_logging(tmp_proj):
     eng = KnowledgeEngine(tmp_proj)
     concepts_dir = Path(tmp_proj) / OEM_DIR / "wiki"
     concepts_dir.mkdir(parents=True, exist_ok=True)
-    
+
     file_path = concepts_dir / "concept_test.md"
-    
+
     initial_content = """---
 concept_id: concept_test
 canonical_name: concept-test
@@ -33,12 +33,12 @@ confidence: 1
 This is the initial version of the concept.
 """
     eng.materialization._safe_write_concept_file(file_path, initial_content, tmp_proj)
-    
+
     history = eng.materialization.get_concept_history("concept_test", tmp_proj)
     assert len(history) == 1
     assert history[0]["concept_id"] == "concept_test"
     assert history[0]["diff"] == ""
-    
+
     modified_content = """---
 concept_id: concept_test
 canonical_name: concept-test
@@ -49,7 +49,7 @@ confidence: 2
 This is the updated version of the concept with changes.
 """
     eng.materialization._safe_write_concept_file(file_path, modified_content, tmp_proj)
-    
+
     history2 = eng.materialization.get_concept_history("concept_test", tmp_proj)
     assert len(history2) == 2
     assert history2[1]["concept_id"] == "concept_test"
@@ -97,7 +97,8 @@ def test_contradiction_detection(tmp_proj):
 
     # Add concept A advocating for REST
     file_a = concepts_dir / "concept_001.md"
-    file_a.write_text("""---
+    file_a.write_text(
+        """---
 concept_id: concept_001
 canonical_name: protocol-rest
 status: validated
@@ -106,11 +107,14 @@ evidence_count: 1
 ---
 # Protocol REST
 We must use REST for communication.
-""", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
 
     # Add concept B advocating for gRPC
     file_b = concepts_dir / "concept_002.md"
-    file_b.write_text("""---
+    file_b.write_text(
+        """---
 concept_id: concept_002
 canonical_name: protocol-grpc
 status: validated
@@ -119,12 +123,20 @@ evidence_count: 1
 ---
 # Protocol GRPC
 We should use gRPC for communication.
-""", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
 
     # Save to registry
     reg = eng.state._load_registry(tmp_proj)
-    reg["concept_001"] = {"concept_id": "concept_001", "canonical_name": "protocol-rest"}
-    reg["concept_002"] = {"concept_id": "concept_002", "canonical_name": "protocol-grpc"}
+    reg["concept_001"] = {
+        "concept_id": "concept_001",
+        "canonical_name": "protocol-rest",
+    }
+    reg["concept_002"] = {
+        "concept_id": "concept_002",
+        "canonical_name": "protocol-grpc",
+    }
     eng.state._save_registry(reg, tmp_proj)
 
     detector = ContradictionDetector(eng)
